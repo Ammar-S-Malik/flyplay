@@ -1,0 +1,10 @@
+[package]
+name = "flyplay-connectome"
+description = "FlyWire connectome loader, binary CSR graph and control-graph builders"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+anyhow.workspace = true

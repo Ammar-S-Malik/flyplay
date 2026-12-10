@@ -15,6 +15,7 @@ flyplay-doom.workspace = true
 flyplay-body.workspace = true
 flyplay-vision.workspace = true
 flyplay-wad.workspace = true
+flyplay-arena.workspace = true
 flyplay-snake.workspace = true
 flyplay-train.workspace = true
 rand.workspace = true

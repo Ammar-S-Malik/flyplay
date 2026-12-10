@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/connectome", "crates/snake", "crates/brain", "crates/vision", "crates/train", "crates/doom", "crates/body", "crates/wad", "crates/cli"]
+members = ["crates/connectome", "crates/snake", "crates/brain", "crates/vision", "crates/train", "crates/doom", "crates/body", "crates/wad", "crates/arena", "crates/cli"]
 
 [workspace.package]
 version = "0.1.0"
@@ -27,6 +27,7 @@ flyplay-train = { path = "crates/train" }
 flyplay-doom = { path = "crates/doom" }
 flyplay-body = { path = "crates/body" }
 flyplay-wad = { path = "crates/wad" }
+flyplay-arena = { path = "crates/arena" }
 
 [profile.release]
 debug = 1

@@ -193,6 +193,19 @@ enum Cmd {
         #[arg(long)]
         map: Option<String>,
     },
+    /// Build a world for the fly body from a section of a Doom map: arena.xml (MJCF) and
+    /// items.json (health and monsters, in mm).
+    Arena {
+        #[arg(long, default_value = "data/freedoom2.wad")]
+        file: PathBuf,
+        #[arg(long, default_value = "MAP01")]
+        map: String,
+        /// Keep sectors within this many map units of the player start.
+        #[arg(long, default_value_t = 768.0)]
+        radius: f32,
+        #[arg(long)]
+        out: PathBuf,
+    },
     /// Body milestone 3: task T1, walking to bright pillars, closed loop.
     T1 {
         #[arg(long, default_value = "configs/body.toml")]
@@ -246,6 +259,7 @@ fn main() -> Result<()> {
             body::t1(&cfg, graph.as_deref(), policy, episodes, decisions)?
         }
         Cmd::Wad { file, map } => wad_info(&file, map.as_deref())?,
+        Cmd::Arena { file, map, radius, out } => arena(&file, &map, radius, &out)?,
         Cmd::BodySpeed { flies, decisions, no_vision, exact } => body::speed(&flies, decisions, !no_vision, exact)?,
         Cmd::Import { dir, out, min_syn, modulatory_sign } => {
             let t = Instant::now();
@@ -348,5 +362,34 @@ fn wad_info(file: &Path, map: Option<&str>) -> Result<()> {
     }
     let lights: Vec<i16> = m.sectors.iter().map(|s| s.light).collect();
     println!("  sector light {} to {}", lights.iter().min().unwrap(), lights.iter().max().unwrap());
+    Ok(())
+}
+
+fn arena(file: &Path, map: &str, radius: f32, out: &Path) -> Result<()> {
+    let m = flyplay_wad::Wad::open(file)?.map(map)?;
+    let cfg = flyplay_arena::ArenaConfig { radius, ..Default::default() };
+    let s = flyplay_arena::build(&m, &cfg)?;
+    std::fs::create_dir_all(out)?;
+    std::fs::write(out.join("arena.xml"), s.mjcf(&cfg))?;
+    let items: Vec<String> = s
+        .items
+        .iter()
+        .map(|i| {
+            format!("  {{\"class\": \"{}\", \"kind\": {}, \"x\": {:.3}, \"y\": {:.3}}}", i.class, i.kind, i.x, i.y)
+        })
+        .collect();
+    std::fs::write(out.join("items.json"), format!("[\n{}\n]\n", items.join(",\n")))?;
+    let [x0, y0, x1, y1] = s.bounds;
+    println!(
+        "{map}: {} sectors within {radius} units of the start, {} walls, ceiling {:.1} mm; {:.0} × {:.0} mm; {} health, {} monsters\nwrote {}",
+        s.sectors.len(),
+        s.walls.len(),
+        s.ceiling,
+        x1 - x0,
+        y1 - y0,
+        s.items.iter().filter(|i| i.class == "Health").count(),
+        s.items.iter().filter(|i| i.class == "Monster").count(),
+        out.join("arena.xml").display()
+    );
     Ok(())
 }

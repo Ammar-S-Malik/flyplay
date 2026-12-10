@@ -1,0 +1,12 @@
+[package]
+name = "flyplay-arena"
+description = "Builds a MuJoCo world (MJCF) for the fly body from a section of a Doom map"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+flyplay-wad.workspace = true
+serde.workspace = true

@@ -80,7 +80,7 @@ Weeks assume part-time work. Don't start a phase until the gate before it passes
 3. **Dropped: evolution strategies on Snake.** After the pivot to Doom, evolution is built directly on health gathering (milestone 5). The environment trait is done, and Snake stays as a regression check.
 4. **Done: Doom bridge.** `doom` crate, ViZDoom worker, one process per game, health gathering running end to end through `flyplay play --config configs/doom.toml`. Random moves pick up 1.09 ± 0.39 medkits per episode over 32 episodes; the untrained fly 0.47 ± 0.20, always walking straight.
 5. **Weeks 5–7: Stage A on health gathering.** Evolution strategies, plasticity off.
-    - *Gate: picks up more medkits than random actions.*
+    - *Gate: picks up more medkits than random actions.* Already met before training: with the change-based readout the untrained real connectome picks up 6.05 ± 0.78 medkits per episode against 0.98 for random moves and 3.09 on average for 10 control graphs, and it does so by steering from vision (mirrored images drop it to 1.73). Stage A should beat 6.05. See [notes/2026-12-10-doom-baselines.md](notes/2026-12-10-doom-baselines.md).
 6. **Weeks 8–9: Stage B dopamine learning.** Three-factor rule on Kenyon cell → MBON synapses; frozen vs learning.
 7. **Weeks 10–12: Controls and lesions on Doom.** Random, shuffled, MLP, mushroom body and central complex removed; 5 seeds; held-out scenario.
     - *Gate: every control has run.*

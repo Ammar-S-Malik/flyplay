@@ -16,12 +16,12 @@ Doom (through ViZDoom) becomes FlyPlay's main game. Snake stays as the fast test
 | `brain` | Built | Unchanged; a third readout group is added for attack |
 | `vision` | Built | Unchanged; Doom frames are shrunk to the same 32 × 32 image first |
 | `snake` | Built | Test environment and regression check |
-| `train` | Built, Snake only | Gets an environment trait so rollouts run on Snake or Doom |
+| `train` | Built, with an `Env` trait; Snake implements it | Doom implements the same trait |
 | `cli` | Built | Gains Doom options in the configs |
 
-## Step 1: an environment trait
+## Step 1: an environment trait (done)
 
-`train` currently calls the Snake crate directly. Add a small trait, for example `Env`, with: reset a batch, step a batch with one action per game, return each game's 32 × 32 image, reward and done flag. Snake implements it first, with no change in behaviour; the existing tests must still pass. Doom then implements the same trait, so evolution, dopamine learning and the controls work on both games without copies.
+`train` defines an `Env` trait in `crates/train/src/env.rs`: a batch of games that each give a square grey image and take one turn per tick (`-1` left, `0` straight, `1` right), with reset, done, reward and per-game totals. `SnakeEnv` implements it with no change in behaviour: play, probe and random-baseline outputs match the old code exactly. Doom implements the same trait next, so evolution, dopamine learning and the controls work on both games without copies. Attack in defend the center will need the turn type widened to a small action set.
 
 ## Doom setup
 
@@ -75,7 +75,7 @@ Weeks assume part-time work. Don't start a phase until the gate before it passes
 1. **Done: Connectome, simulator, Snake, vision, readout.** Built and tested.
 2. **Done in part: real connectome probe.** FlyWire 783 is imported (139,255 neurons, 3,732,460 edges). Activity is stable under constant input, and food side reaches DNa01/DNa02 with the right sign, but only for a few ticks before an image-independent state takes over. A change-based readout lets the snake turn both ways; it does not yet seek food. See [notes/2026-12-09-steering-diagnosis.md](notes/2026-12-09-steering-diagnosis.md).
     - *Gate: activity stays stable and reaches the steering neurons. Stable: yes. Reaches: yes, briefly, and only the change in activity is usable.*
-3. **Weeks 1–2: Environment trait and evolution strategies on Snake.** Fast iteration on the trainer.
+3. **Weeks 1–2: Evolution strategies on Snake.** The environment trait is done; fast iteration on the trainer.
     - *Gate: beats the random-action baseline on Snake.*
 4. **Weeks 3–4: Doom bridge.** `py` crate, ViZDoom driver, parallel workers, health gathering running end to end.
 5. **Weeks 5–7: Stage A on health gathering.** Evolution strategies, plasticity off.

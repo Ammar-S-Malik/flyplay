@@ -5,6 +5,7 @@ mod decoding;
 mod diagnose;
 mod evolve;
 mod play;
+mod watch;
 
 use std::path::PathBuf;
 use std::time::Instant;
@@ -124,6 +125,34 @@ enum Cmd {
         /// Play the held-out layouts K-O instead of the config's.
         #[arg(long)]
         held_out: bool,
+        /// Gains from `flyplay evolve` (best.tsv) for every brain.
+        #[arg(long)]
+        gains: Option<PathBuf>,
+    },
+    /// Watch the fly play Doom: live in a window, recorded to an MP4, or both.
+    Watch {
+        #[arg(long, default_value = "configs/stage-a.toml")]
+        config: PathBuf,
+        #[arg(long)]
+        graph: Option<PathBuf>,
+        /// Gains from `flyplay evolve` (best.tsv); without it the fly is untrained.
+        #[arg(long)]
+        gains: Option<PathBuf>,
+        /// First episode seed. Training uses seeds from 1,000,000 and validation from 0,
+        /// so the default is an episode the fly has never played.
+        #[arg(long, default_value_t = 2_000_000)]
+        seed: u64,
+        #[arg(long, default_value_t = 1)]
+        episodes: u64,
+        /// Show the game window, at Doom's own speed.
+        #[arg(long)]
+        live: bool,
+        /// Record each episode into this folder and make an MP4.
+        #[arg(long)]
+        record: Option<PathBuf>,
+        /// Name shown in the video, such as "Trained (Stage A)".
+        #[arg(long)]
+        label: Option<String>,
     },
     /// Stage A: evolve per-cell-type gains with evolution strategies.
     Evolve {
@@ -179,9 +208,21 @@ fn main() -> Result<()> {
         Cmd::Decode { config, graph, frames, gain, images, ticks, seed } => {
             decoding::decode(&config::load(&config)?, graph.as_deref(), frames.as_deref(), &gain, images, ticks, seed)?
         }
-        Cmd::Play { config, graph, random, games, held_out } => {
-            play::play(&config::load(&config)?, graph.as_deref(), random, games, held_out)?
+        Cmd::Play { config, graph, random, games, held_out, gains } => {
+            play::play(&config::load(&config)?, graph.as_deref(), random, games, held_out, gains.as_deref())?
         }
+        Cmd::Watch { config, graph, gains, seed, episodes, live, record, label } => watch::watch(
+            &config::load(&config)?,
+            &watch::WatchArgs {
+                graph: graph.as_deref(),
+                gains: gains.as_deref(),
+                seed,
+                episodes,
+                live,
+                record: record.as_deref(),
+                label: label.as_deref(),
+            },
+        )?,
         Cmd::Evolve { config, graph, generations, out, init } => {
             evolve::evolve(&config::load(&config)?, graph.as_deref(), generations, &out, init.as_deref())?
         }

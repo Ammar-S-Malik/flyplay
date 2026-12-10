@@ -3,10 +3,11 @@
 use std::path::Path;
 use std::time::Instant;
 
-use anyhow::{ensure, Result};
+use anyhow::{ensure, Context, Result};
 use flyplay_brain::{Brain, Params, Readout};
 use flyplay_doom::DoomEnv;
 use flyplay_snake::{layout_name, HELD_OUT_LAYOUTS};
+use flyplay_train::es::load_gains;
 use flyplay_train::{
     play_brain, play_random, probe_brain, settled, summarize, turn_name, Agent, Env, EpisodeStats, SnakeEnv,
 };
@@ -25,6 +26,19 @@ pub fn make_env(cfg: &Config, layouts: &[u32], n: usize) -> Result<Box<dyn Env>>
         Some(d) => Box::new(DoomEnv::new(d, n)?),
         None => Box::new(SnakeEnv::new(cfg.game.clone(), cfg.view.clone(), layouts.to_vec(), n)),
     })
+}
+
+/// Give every brain in the batch the per-cell-type gains saved by `flyplay evolve`.
+pub fn set_gains(agent: &mut Agent, cfg: &Config, graph: Option<&Path>, path: &Path) -> Result<()> {
+    let types = flyplay_connectome::load(graph.unwrap_or(&cfg.graph.path))?.cell_types;
+    let gains = load_gains(path, &types, cfg.brain.gain).with_context(|| format!("reading {}", path.display()))?;
+    for (t, g) in gains.into_iter().enumerate() {
+        for b in 0..agent.brain.batch() {
+            let i = agent.params.idx(t, b);
+            agent.params.gain[i] = g;
+        }
+    }
+    Ok(())
 }
 
 pub fn build_agent(cfg: &Config, batch: usize, graph: Option<&Path>) -> Result<Agent> {
@@ -95,7 +109,15 @@ pub fn probe(cfg: &Config, graph: Option<&Path>, ticks: u32) -> Result<()> {
     Ok(())
 }
 
-pub fn play(cfg: &Config, graph: Option<&Path>, random: bool, games: usize, held_out: bool) -> Result<()> {
+pub fn play(
+    cfg: &Config,
+    graph: Option<&Path>,
+    random: bool,
+    games: usize,
+    held_out: bool,
+    gains: Option<&Path>,
+) -> Result<()> {
+    ensure!(!(random && gains.is_some()), "--gains has no effect with --random");
     ensure!(!(held_out && cfg.doom.is_some()), "--held-out is for Snake layouts; Doom has none");
     let layouts: Vec<u32> = if held_out { HELD_OUT_LAYOUTS.collect() } else { cfg.run.layouts.clone() };
     let names = match &cfg.doom {
@@ -112,6 +134,9 @@ pub fn play(cfg: &Config, graph: Option<&Path>, random: bool, games: usize, held
         all = play_random(&mut *env, cfg.run.seed, cfg.run.max_ticks);
     } else {
         let mut agent = if random { None } else { Some(build_agent(cfg, bs, graph)?) };
+        if let (Some(a), Some(p)) = (&mut agent, gains) {
+            set_gains(a, cfg, graph, p)?;
+        }
         let mut env = make_env(cfg, &layouts, bs)?;
         for k in 0..rounds {
             let seed = cfg.run.seed + (k * bs) as u64;

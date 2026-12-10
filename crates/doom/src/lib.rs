@@ -30,6 +30,8 @@ pub struct DoomConfig {
     pub side: usize,
     /// Every turn also moves forward, so the fly walks unless told otherwise.
     pub forward: bool,
+    /// Flip images left to right: a control for whether steering follows what the fly sees.
+    pub mirror: bool,
 }
 
 impl Default for DoomConfig {
@@ -42,6 +44,7 @@ impl Default for DoomConfig {
             skip: 4,
             side: 32,
             forward: true,
+            mirror: false,
         }
     }
 }
@@ -90,6 +93,7 @@ impl DoomEnv {
                 .args(["--skip", &cfg.skip.to_string()])
                 .args(["--side", &cfg.side.to_string()])
                 .args(cfg.forward.then_some("--forward"))
+                .args(cfg.mirror.then_some("--mirror"))
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::inherit())

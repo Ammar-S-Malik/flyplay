@@ -75,6 +75,7 @@ def main() -> None:
     p.add_argument("--skip", type=int, default=4)
     p.add_argument("--side", type=int, default=32)
     p.add_argument("--forward", action="store_true")
+    p.add_argument("--mirror", action="store_true", help="flip images left to right (a control: does steering follow what the fly sees?)")
     a = p.parse_args()
 
     if sys.platform == "win32":
@@ -94,7 +95,8 @@ def main() -> None:
     def image(g: vzd.DoomGame) -> bytes:
         if g.is_episode_finished():
             return blank
-        return to_eye(g.get_state().screen_buffer, a.side)
+        frame = g.get_state().screen_buffer
+        return to_eye(frame[:, ::-1] if a.mirror else frame, a.side)
 
     def read(n: int) -> bytes:
         b = inp.read(n)

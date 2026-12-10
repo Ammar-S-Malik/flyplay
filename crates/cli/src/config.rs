@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use flyplay_brain::{BrainConfig, ReadoutConfig};
+use flyplay_doom::DoomConfig;
 use flyplay_snake::{GameConfig, View, TRAIN_LAYOUTS};
 use flyplay_vision::VisionConfig;
 use serde::Deserialize;
@@ -18,6 +19,8 @@ pub struct Config {
     pub readout: ReadoutConfig,
     pub game: GameConfig,
     pub view: View,
+    /// Play Doom (through ViZDoom) instead of Snake. `game` and `view` are then unused.
+    pub doom: Option<DoomConfig>,
     pub run: RunConfig,
 }
 

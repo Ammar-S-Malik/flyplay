@@ -3,20 +3,34 @@
 use std::path::Path;
 use std::time::Instant;
 
-use anyhow::Result;
+use anyhow::{ensure, Result};
 use flyplay_brain::{Brain, Params, Readout};
+use flyplay_doom::DoomEnv;
 use flyplay_snake::{layout_name, HELD_OUT_LAYOUTS};
 use flyplay_train::{
-    play_brain, play_random, probe_brain, settled, summarize, turn_name, Agent, EpisodeStats, SnakeEnv,
+    play_brain, play_random, probe_brain, settled, summarize, turn_name, Agent, Env, EpisodeStats, SnakeEnv,
 };
 use flyplay_vision::Retina;
 
 use crate::config::Config;
 
+/// Side of the image the game gives: Doom's eye image, or Snake's view.
+fn image_side(cfg: &Config) -> usize {
+    cfg.doom.as_ref().map_or(cfg.view.size, |d| d.side)
+}
+
+/// `n` games of whichever game the config names; Snake games play `layouts`.
+fn make_env(cfg: &Config, layouts: &[u32], n: usize) -> Result<Box<dyn Env>> {
+    Ok(match &cfg.doom {
+        Some(d) => Box::new(DoomEnv::new(d, n)?),
+        None => Box::new(SnakeEnv::new(cfg.game.clone(), cfg.view.clone(), layouts.to_vec(), n)),
+    })
+}
+
 pub fn build_agent(cfg: &Config, batch: usize, graph: Option<&Path>) -> Result<Agent> {
     let path = graph.unwrap_or(&cfg.graph.path);
     let c = flyplay_connectome::load(path)?;
-    let retina = Retina::new(&c, &cfg.vision, cfg.view.size)?;
+    let retina = Retina::new(&c, &cfg.vision, image_side(cfg))?;
     let readout = Readout::new(&c, cfg.readout.clone())?;
     let mut brain = Brain::new(&c, cfg.brain.clone(), batch);
     let lesioned = c.select(&cfg.graph.lesion_types, None);
@@ -45,8 +59,8 @@ pub fn probe(cfg: &Config, graph: Option<&Path>, ticks: u32) -> Result<()> {
     );
     let mut probes = Vec::new();
     let turn_threshold = agent.readout.cfg.threshold;
-    let mut env = SnakeEnv::new(cfg.game.clone(), cfg.view.clone(), cfg.run.layouts[..1].to_vec(), 1);
-    let eps = probe_brain(&mut agent, &mut env, cfg.run.seed, ticks, |p| {
+    let mut env = make_env(cfg, &cfg.run.layouts[..1], 1)?;
+    let eps = probe_brain(&mut agent, &mut *env, cfg.run.seed, ticks, |p| {
         println!(
             "{:>5} {:>9.5} {:>7.4} {:>9.4} {:>11.6} {:>11.6}  {}",
             p.tick,
@@ -82,25 +96,33 @@ pub fn probe(cfg: &Config, graph: Option<&Path>, ticks: u32) -> Result<()> {
 }
 
 pub fn play(cfg: &Config, graph: Option<&Path>, random: bool, games: usize, held_out: bool) -> Result<()> {
+    ensure!(!(held_out && cfg.doom.is_some()), "--held-out is for Snake layouts; Doom has none");
     let layouts: Vec<u32> = if held_out { HELD_OUT_LAYOUTS.collect() } else { cfg.run.layouts.clone() };
-    let names: String = layouts.iter().map(|&l| layout_name(l)).collect();
+    let names = match &cfg.doom {
+        Some(d) => format!("scenario {}", d.scenario),
+        None => format!("layouts {}", layouts.iter().map(|&l| layout_name(l)).collect::<String>()),
+    };
     let bs = cfg.run.batch.max(1);
     let rounds = games.div_ceil(bs);
     let t = Instant::now();
     let mut all: Vec<EpisodeStats> = Vec::new();
-    if random {
-        let mut env = SnakeEnv::new(cfg.game.clone(), cfg.view.clone(), layouts.clone(), rounds * bs);
-        all = play_random(&mut env, cfg.run.seed, cfg.run.max_ticks);
+    if random && cfg.doom.is_none() {
+        // Snake is cheap: play every game at once.
+        let mut env = make_env(cfg, &layouts, rounds * bs)?;
+        all = play_random(&mut *env, cfg.run.seed, cfg.run.max_ticks);
     } else {
-        let mut agent = build_agent(cfg, bs, graph)?;
-        let mut env = SnakeEnv::new(cfg.game.clone(), cfg.view.clone(), layouts.clone(), bs);
+        let mut agent = if random { None } else { Some(build_agent(cfg, bs, graph)?) };
+        let mut env = make_env(cfg, &layouts, bs)?;
         for k in 0..rounds {
             let seed = cfg.run.seed + (k * bs) as u64;
-            all.extend(play_brain(&mut agent, &mut env, seed, cfg.run.max_ticks, |_| {}));
+            all.extend(match &mut agent {
+                Some(a) => play_brain(a, &mut *env, seed, cfg.run.max_ticks, |_| {}),
+                None => play_random(&mut *env, seed, cfg.run.max_ticks),
+            });
         }
     }
     println!(
-        "policy {}  layouts {names}\n{}\n({:.1}s)",
+        "policy {}  {names}\n{}\n({:.1}s)",
         if random { "random" } else { "brain" },
         summarize(&all),
         t.elapsed().as_secs_f32()

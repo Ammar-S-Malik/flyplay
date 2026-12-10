@@ -72,9 +72,9 @@ ViZDoom runs a few thousand frames per second per core, far slower than the Snak
 
 Weeks assume part-time work. Don't start a phase until the gate before it passes.
 
-1. **Done: Connectome, simulator, Snake, vision, readout.** Built and tested on a synthetic graph.
-2. **Next: real connectome probe.** Import FlyWire (see [data.md](data.md)) and run `flyplay probe` with `configs/real.toml`.
-    - *Gate: activity stays stable and reaches the steering neurons.*
+1. **Done: Connectome, simulator, Snake, vision, readout.** Built and tested.
+2. **Done in part: real connectome probe.** FlyWire 783 is imported (139,255 neurons, 3,732,460 edges). Activity is stable under constant input, and food side reaches DNa01/DNa02 with the right sign, but only for a few ticks before an image-independent state takes over. A change-based readout lets the snake turn both ways; it does not yet seek food. See [notes/2026-12-09-steering-diagnosis.md](notes/2026-12-09-steering-diagnosis.md).
+    - *Gate: activity stays stable and reaches the steering neurons. Stable: yes. Reaches: yes, briefly, and only the change in activity is usable.*
 3. **Weeks 1–2: Environment trait and evolution strategies on Snake.** Fast iteration on the trainer.
     - *Gate: beats the random-action baseline on Snake.*
 4. **Weeks 3–4: Doom bridge.** `py` crate, ViZDoom driver, parallel workers, health gathering running end to end.

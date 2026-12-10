@@ -215,6 +215,8 @@ dependencies = [
  "flyplay-snake",
  "flyplay-train",
  "flyplay-vision",
+ "rand",
+ "rand_chacha",
  "serde",
  "toml",
 ]

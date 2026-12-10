@@ -9,7 +9,7 @@ use flyplay_snake::{GameConfig, View, TRAIN_LAYOUTS};
 use flyplay_vision::VisionConfig;
 use serde::Deserialize;
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
     pub graph: GraphConfig,
@@ -21,7 +21,7 @@ pub struct Config {
     pub run: RunConfig,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct GraphConfig {
     pub path: PathBuf,
@@ -35,7 +35,7 @@ impl Default for GraphConfig {
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct RunConfig {
     /// Games played at once (one brain each).

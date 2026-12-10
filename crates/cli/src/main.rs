@@ -1,6 +1,7 @@
 //! `flyplay`: build graphs, check the simulator, and play Snake.
 
 mod config;
+mod decoding;
 mod diagnose;
 mod play;
 
@@ -77,6 +78,24 @@ enum Cmd {
         #[arg(long, default_value_t = 60)]
         ticks: u32,
     },
+    /// Test whether food direction can be decoded from the descending neurons.
+    Decode {
+        #[arg(long, default_value = "configs/real.toml")]
+        config: PathBuf,
+        #[arg(long)]
+        graph: Option<PathBuf>,
+        /// Comma-separated uniform gains to test.
+        #[arg(long, default_value = "1,2,4,8,16", value_delimiter = ',')]
+        gain: Vec<f32>,
+        /// Images per set (clean and game).
+        #[arg(long, default_value_t = 600)]
+        images: usize,
+        /// Ticks each image is held before reading the neurons.
+        #[arg(long, default_value_t = 10)]
+        ticks: u32,
+        #[arg(long, default_value_t = 0)]
+        seed: u64,
+    },
     /// Trace the signal from the eyes to the steering neurons under fixed images.
     Diagnose {
         #[arg(long, default_value = "configs/real.toml")]
@@ -137,6 +156,9 @@ fn main() -> Result<()> {
         Cmd::Stats { graph, batch, steps } => stats(&graph, &batch, steps)?,
         Cmd::Probe { config, graph, ticks } => play::probe(&config::load(&config)?, graph.as_deref(), ticks)?,
         Cmd::Diagnose { config, graph, ticks } => diagnose::diagnose(&config::load(&config)?, graph.as_deref(), ticks)?,
+        Cmd::Decode { config, graph, gain, images, ticks, seed } => {
+            decoding::decode(&config::load(&config)?, graph.as_deref(), &gain, images, ticks, seed)?
+        }
         Cmd::Play { config, graph, random, games, held_out } => {
             play::play(&config::load(&config)?, graph.as_deref(), random, games, held_out)?
         }

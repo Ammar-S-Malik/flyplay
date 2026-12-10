@@ -61,7 +61,7 @@ pub fn turn_name(t: Turn) -> &'static str {
 /// Play one game per brain in the batch, until every game ends or `max_ticks`.
 pub fn play_brain(
     agent: &mut Agent,
-    env: &mut impl Env,
+    env: &mut (impl Env + ?Sized),
     seed: u64,
     max_ticks: u32,
     probe: impl FnMut(&TickProbe),
@@ -74,7 +74,7 @@ pub fn play_brain(
 /// Returns every game played, finished or not.
 pub fn probe_brain(
     agent: &mut Agent,
-    env: &mut impl Env,
+    env: &mut (impl Env + ?Sized),
     seed: u64,
     ticks: u32,
     probe: impl FnMut(&TickProbe),
@@ -84,7 +84,7 @@ pub fn probe_brain(
 
 fn run(
     agent: &mut Agent,
-    env: &mut impl Env,
+    env: &mut (impl Env + ?Sized),
     seed: u64,
     max_ticks: u32,
     restart: bool,
@@ -149,7 +149,7 @@ fn run(
 }
 
 /// Baseline: the same games played with uniformly random turns.
-pub fn play_random(env: &mut impl Env, seed: u64, max_ticks: u32) -> Vec<EpisodeStats> {
+pub fn play_random(env: &mut (impl Env + ?Sized), seed: u64, max_ticks: u32) -> Vec<EpisodeStats> {
     let n = env.batch();
     env.reset_all(seed);
     let mut rng = ChaCha8Rng::seed_from_u64(seed ^ 0xA11CE);
@@ -175,7 +175,7 @@ struct Track {
 }
 
 /// Step every game and record deaths and turns, counting only games that were still running.
-fn step_and_track(env: &mut impl Env, turns: &[Turn], outcomes: &mut Vec<Outcome>, track: &mut [Track]) {
+fn step_and_track(env: &mut (impl Env + ?Sized), turns: &[Turn], outcomes: &mut Vec<Outcome>, track: &mut [Track]) {
     let live: Vec<bool> = (0..env.batch()).map(|b| !env.done(b)).collect();
     env.step(turns, outcomes);
     for (((t, o), &turn), live) in track.iter_mut().zip(outcomes.iter()).zip(turns).zip(live) {
@@ -200,7 +200,7 @@ fn episode(s: GameSummary, t: &Track) -> EpisodeStats {
     }
 }
 
-fn collect(env: &impl Env, track: &[Track]) -> Vec<EpisodeStats> {
+fn collect(env: &(impl Env + ?Sized), track: &[Track]) -> Vec<EpisodeStats> {
     (0..env.batch()).map(|b| episode(env.summary(b), &track[b])).collect()
 }
 

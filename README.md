@@ -4,7 +4,7 @@ The FlyWire fruit-fly connectome plays Snake from pixels, tested against random-
 
 ## Status
 
-Early setup. Nothing runs yet.
+Early setup. Nothing runs yet. See [docs/design.md](docs/design.md) for the plan.
 
 ## Data
 

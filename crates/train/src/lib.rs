@@ -1,15 +1,18 @@
 //! Closed-loop play: game image → photoreceptors → connectome → steering → game.
 //!
+//! The game side is any [`Env`], so the same rollouts serve Snake and Doom.
 //! Evolution strategies (Stage A) and dopamine learning (Stage B) build on
 //! these rollouts in later milestones.
 
 pub mod decode;
+pub mod env;
 
-use flyplay_brain::{ActivityStats, Brain, Params, Readout};
-use flyplay_snake::{Action, Batch, GameConfig, StepResult, View};
+use flyplay_brain::{ActivityStats, Brain, Params, Readout, Turn};
 use flyplay_vision::Retina;
 use rand::{Rng, SeedableRng};
 use rand_chacha::ChaCha8Rng;
+
+pub use env::{Env, GameSummary, Outcome, SnakeEnv};
 
 /// Everything one batch of flies needs to play.
 pub struct Agent {
@@ -17,11 +20,11 @@ pub struct Agent {
     pub params: Params,
     pub retina: Retina,
     pub readout: Readout,
-    pub view: View,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct EpisodeStats {
+    /// Layout (Snake) or scenario (Doom).
     pub layout: u32,
     pub food: u32,
     pub length: usize,
@@ -44,27 +47,26 @@ pub struct TickProbe {
     pub steering_diff: f32,
     /// The value the turn decision used (the difference minus its running baseline, if any).
     pub steering_signal: f32,
-    pub action: Action,
+    pub turn: Turn,
 }
 
-fn turn_to_action(t: i8) -> Action {
+pub fn turn_name(t: Turn) -> &'static str {
     match t {
-        -1 => Action::Left,
-        1 => Action::Right,
-        _ => Action::Straight,
+        -1 => "Left",
+        1 => "Right",
+        _ => "Straight",
     }
 }
 
 /// Play one game per brain in the batch, until every game ends or `max_ticks`.
 pub fn play_brain(
     agent: &mut Agent,
-    cfg: &GameConfig,
-    layouts: &[u32],
+    env: &mut impl Env,
     seed: u64,
     max_ticks: u32,
     probe: impl FnMut(&TickProbe),
 ) -> Vec<EpisodeStats> {
-    run(agent, cfg, layouts, seed, max_ticks, false, probe)
+    run(agent, env, seed, max_ticks, false, probe)
 }
 
 /// Run for exactly `ticks` ticks, starting a new game whenever one ends but
@@ -72,51 +74,50 @@ pub fn play_brain(
 /// Returns every game played, finished or not.
 pub fn probe_brain(
     agent: &mut Agent,
-    cfg: &GameConfig,
-    layouts: &[u32],
+    env: &mut impl Env,
     seed: u64,
     ticks: u32,
     probe: impl FnMut(&TickProbe),
 ) -> Vec<EpisodeStats> {
-    run(agent, cfg, layouts, seed, ticks, true, probe)
+    run(agent, env, seed, ticks, true, probe)
 }
 
 fn run(
     agent: &mut Agent,
-    cfg: &GameConfig,
-    layouts: &[u32],
+    env: &mut impl Env,
     seed: u64,
     max_ticks: u32,
     restart: bool,
     mut probe: impl FnMut(&TickProbe),
 ) -> Vec<EpisodeStats> {
     let bs = agent.brain.batch();
-    let mut games = Batch::new(cfg, bs, layouts, seed);
+    assert_eq!(env.batch(), bs, "one game per brain");
+    env.reset_all(seed);
     agent.brain.reset();
     agent.readout.reset();
-    let mut img = vec![0.0; agent.view.pixels()];
-    let mut actions = vec![Action::Straight; bs];
-    let mut results: Vec<StepResult> = Vec::with_capacity(bs);
+    let mut img = vec![0.0; env.image_side().pow(2)];
+    let mut turns: Vec<Turn> = vec![0; bs];
+    let mut outcomes: Vec<Outcome> = Vec::with_capacity(bs);
     let mut track = vec![Track::default(); bs];
     let mut finished: Vec<EpisodeStats> = Vec::new();
     let mut next_seed = seed.wrapping_add(bs as u64);
 
     for tick in 0..max_ticks {
-        if games.all_done() {
+        if env.all_done() {
             break;
         }
-        for (b, g) in games.games.iter().enumerate() {
-            if g.done {
+        for b in 0..bs {
+            if env.done(b) {
                 img.fill(0.0);
             } else {
-                agent.view.render(g, &mut img);
+                env.render(b, &mut img);
             }
             agent.retina.apply(&img, &mut agent.brain.ext, bs, b);
         }
         agent.brain.tick(&agent.params);
         let signal0 = agent.readout.signal(&agent.brain, 0);
-        for (b, a) in actions.iter_mut().enumerate() {
-            *a = turn_to_action(agent.readout.turn(&agent.brain, b));
+        for (b, t) in turns.iter_mut().enumerate() {
+            *t = agent.readout.turn(&agent.brain, b);
         }
         let steering: Vec<u32> = agent.readout.neurons().collect();
         probe(&TickProbe {
@@ -126,14 +127,14 @@ fn run(
                 / steering.len() as f32,
             steering_diff: agent.readout.difference(&agent.brain, 0),
             steering_signal: signal0,
-            action: actions[0],
+            turn: turns[0],
         });
-        step_and_track(&mut games, &actions, &mut results, &mut track);
+        step_and_track(env, &turns, &mut outcomes, &mut track);
         if restart {
             for (b, t) in track.iter_mut().enumerate() {
-                if games.games[b].done {
-                    finished.push(episode(&games.games[b], t));
-                    games.reset(b, next_seed);
+                if env.done(b) {
+                    finished.push(episode(env.summary(b), t));
+                    env.reset(b, next_seed);
                     next_seed = next_seed.wrapping_add(1);
                     *t = Track::default();
                 }
@@ -141,27 +142,28 @@ fn run(
         }
     }
     if restart {
-        finished.extend(games.games.iter().zip(&track).filter(|(g, _)| g.ticks > 0).map(|(g, t)| episode(g, t)));
+        finished.extend((0..bs).filter(|&b| env.summary(b).ticks > 0).map(|b| episode(env.summary(b), &track[b])));
         return finished;
     }
-    collect(&games, &track)
+    collect(env, &track)
 }
 
-/// Baseline: the same games played with uniformly random actions.
-pub fn play_random(cfg: &GameConfig, layouts: &[u32], n: usize, seed: u64, max_ticks: u32) -> Vec<EpisodeStats> {
-    let mut games = Batch::new(cfg, n, layouts, seed);
+/// Baseline: the same games played with uniformly random turns.
+pub fn play_random(env: &mut impl Env, seed: u64, max_ticks: u32) -> Vec<EpisodeStats> {
+    let n = env.batch();
+    env.reset_all(seed);
     let mut rng = ChaCha8Rng::seed_from_u64(seed ^ 0xA11CE);
-    let mut results = Vec::with_capacity(n);
+    let mut outcomes = Vec::with_capacity(n);
     let mut track = vec![Track::default(); n];
-    let mut actions = vec![Action::Straight; n];
+    let mut turns: Vec<Turn> = vec![0; n];
     for _ in 0..max_ticks {
-        if games.all_done() {
+        if env.all_done() {
             break;
         }
-        actions.iter_mut().for_each(|a| *a = Action::ALL[rng.random_range(0..3)]);
-        step_and_track(&mut games, &actions, &mut results, &mut track);
+        turns.iter_mut().for_each(|t| *t = rng.random_range(0..3usize) as Turn - 1);
+        step_and_track(env, &turns, &mut outcomes, &mut track);
     }
-    collect(&games, &track)
+    collect(env, &track)
 }
 
 /// What happened in one game so far, beyond what the game itself records.
@@ -173,33 +175,33 @@ struct Track {
 }
 
 /// Step every game and record deaths and turns, counting only games that were still running.
-fn step_and_track(games: &mut Batch, actions: &[Action], results: &mut Vec<StepResult>, track: &mut [Track]) {
-    let live: Vec<bool> = games.games.iter().map(|g| !g.done).collect();
-    games.step(actions, results);
-    for (((t, r), a), live) in track.iter_mut().zip(results.iter()).zip(actions).zip(live) {
+fn step_and_track(env: &mut impl Env, turns: &[Turn], outcomes: &mut Vec<Outcome>, track: &mut [Track]) {
+    let live: Vec<bool> = (0..env.batch()).map(|b| !env.done(b)).collect();
+    env.step(turns, outcomes);
+    for (((t, o), &turn), live) in track.iter_mut().zip(outcomes.iter()).zip(turns).zip(live) {
         if live {
-            t.died |= r.died;
-            t.left += (*a == Action::Left) as u32;
-            t.right += (*a == Action::Right) as u32;
+            t.died |= o.died;
+            t.left += (turn == -1) as u32;
+            t.right += (turn == 1) as u32;
         }
     }
 }
 
-fn episode(g: &flyplay_snake::Game, t: &Track) -> EpisodeStats {
+fn episode(s: GameSummary, t: &Track) -> EpisodeStats {
     EpisodeStats {
-        layout: g.layout,
-        food: g.food_eaten,
-        length: g.len(),
-        ticks: g.ticks,
-        reward: g.total_reward,
+        layout: s.level,
+        food: s.food,
+        length: s.length,
+        ticks: s.ticks,
+        reward: s.reward,
         died: t.died,
         left_turns: t.left,
         right_turns: t.right,
     }
 }
 
-fn collect(games: &Batch, track: &[Track]) -> Vec<EpisodeStats> {
-    games.games.iter().zip(track).map(|(g, t)| episode(g, t)).collect()
+fn collect(env: &impl Env, track: &[Track]) -> Vec<EpisodeStats> {
+    (0..env.batch()).map(|b| episode(env.summary(b), &track[b])).collect()
 }
 
 /// Has activity levelled off? Compares the mean rate at the end of the probe
@@ -258,13 +260,14 @@ mod tests {
     use super::*;
     use flyplay_brain::{BrainConfig, ReadoutConfig};
     use flyplay_connectome::synth::{synthetic, SynthOptions};
+    use flyplay_snake::{GameConfig, View};
     use flyplay_vision::VisionConfig;
 
     #[test]
     fn random_play_ends_and_is_reproducible() {
-        let cfg = GameConfig::default();
-        let a = play_random(&cfg, &[0, 1], 16, 3, 2000);
-        assert_eq!(a, play_random(&cfg, &[0, 1], 16, 3, 2000));
+        let mut env = SnakeEnv::new(GameConfig::default(), View::default(), vec![0, 1], 16);
+        let a = play_random(&mut env, 3, 2000);
+        assert_eq!(a, play_random(&mut env, 3, 2000));
         assert!(a.iter().all(|e| e.ticks > 0));
         assert!(a.iter().any(|e| e.died));
         assert!(summarize(&a).starts_with("games 16"));
@@ -279,10 +282,10 @@ mod tests {
             params: Params::uniform(c.n_cell_types(), 4, &bcfg),
             retina: Retina::new(&c, &VisionConfig::default(), 32).unwrap(),
             readout: Readout::new(&c, ReadoutConfig::default()).unwrap(),
-            view: View::default(),
         };
         let mut max_steer = 0.0f32;
-        let eps = play_brain(&mut agent, &GameConfig::default(), &[0], 7, 50, |p| {
+        let mut env = SnakeEnv::new(GameConfig::default(), View::default(), vec![0], 4);
+        let eps = play_brain(&mut agent, &mut env, 7, 50, |p| {
             max_steer = max_steer.max(p.steering_mean);
         });
         assert_eq!(eps.len(), 4);
@@ -299,11 +302,11 @@ mod tests {
             params: Params::uniform(c.n_cell_types(), 1, &bcfg),
             retina: Retina::new(&c, &VisionConfig::default(), 32).unwrap(),
             readout: Readout::new(&c, ReadoutConfig::default()).unwrap(),
-            view: View::default(),
         };
         let mut probes = vec![];
         let short = GameConfig { timeout_base: 5, timeout_per_length: 0, ..GameConfig::default() };
-        let eps = probe_brain(&mut agent, &short, &[0], 1, 60, |p| probes.push(*p));
+        let mut env = SnakeEnv::new(short, View::default(), vec![0], 1);
+        let eps = probe_brain(&mut agent, &mut env, 1, 60, |p| probes.push(*p));
         assert_eq!(probes.len(), 60);
         assert_eq!(eps.iter().map(|e| e.ticks).sum::<u32>(), 60);
         assert!(eps.len() > 1, "games time out after 5 ticks without food, so several must be played");
@@ -317,7 +320,7 @@ mod tests {
             steering_mean: 0.0,
             steering_diff: 0.0,
             steering_signal: 0.0,
-            action: Action::Straight,
+            turn: 0,
         };
         let flat: Vec<_> = (0..20).map(|_| p(0.1, 0.4, 0.0)).collect();
         assert!(settled(&flat, 10).is_ok());

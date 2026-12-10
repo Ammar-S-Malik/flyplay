@@ -6,7 +6,9 @@ use std::time::Instant;
 use anyhow::Result;
 use flyplay_brain::{Brain, Params, Readout};
 use flyplay_snake::{layout_name, HELD_OUT_LAYOUTS};
-use flyplay_train::{play_brain, play_random, probe_brain, settled, summarize, Agent, EpisodeStats};
+use flyplay_train::{
+    play_brain, play_random, probe_brain, settled, summarize, turn_name, Agent, EpisodeStats, SnakeEnv,
+};
 use flyplay_vision::Retina;
 
 use crate::config::Config;
@@ -31,7 +33,7 @@ pub fn build_agent(cfg: &Config, batch: usize, graph: Option<&Path>) -> Result<A
         lesioned.len()
     );
     let params = Params::uniform(c.n_cell_types(), batch, &cfg.brain);
-    Ok(Agent { brain, params, retina, readout, view: cfg.view.clone() })
+    Ok(Agent { brain, params, retina, readout })
 }
 
 /// Milestone 2 gate: does activity stay stable and reach the descending neurons?
@@ -43,16 +45,17 @@ pub fn probe(cfg: &Config, graph: Option<&Path>, ticks: u32) -> Result<()> {
     );
     let mut probes = Vec::new();
     let turn_threshold = agent.readout.cfg.threshold;
-    let eps = probe_brain(&mut agent, &cfg.game, &cfg.run.layouts[..1], cfg.run.seed, ticks, |p| {
+    let mut env = SnakeEnv::new(cfg.game.clone(), cfg.view.clone(), cfg.run.layouts[..1].to_vec(), 1);
+    let eps = probe_brain(&mut agent, &mut env, cfg.run.seed, ticks, |p| {
         println!(
-            "{:>5} {:>9.5} {:>7.4} {:>9.4} {:>11.6} {:>11.6}  {:?}",
+            "{:>5} {:>9.5} {:>7.4} {:>9.4} {:>11.6} {:>11.6}  {}",
             p.tick,
             p.activity.mean,
             p.activity.active,
             p.activity.saturated,
             p.steering_mean,
             p.steering_signal,
-            p.action
+            turn_name(p.turn)
         );
         probes.push(*p);
     });
@@ -86,12 +89,14 @@ pub fn play(cfg: &Config, graph: Option<&Path>, random: bool, games: usize, held
     let t = Instant::now();
     let mut all: Vec<EpisodeStats> = Vec::new();
     if random {
-        all = play_random(&cfg.game, &layouts, rounds * bs, cfg.run.seed, cfg.run.max_ticks);
+        let mut env = SnakeEnv::new(cfg.game.clone(), cfg.view.clone(), layouts.clone(), rounds * bs);
+        all = play_random(&mut env, cfg.run.seed, cfg.run.max_ticks);
     } else {
         let mut agent = build_agent(cfg, bs, graph)?;
+        let mut env = SnakeEnv::new(cfg.game.clone(), cfg.view.clone(), layouts.clone(), bs);
         for k in 0..rounds {
             let seed = cfg.run.seed + (k * bs) as u64;
-            all.extend(play_brain(&mut agent, &cfg.game, &layouts, seed, cfg.run.max_ticks, |_| {}));
+            all.extend(play_brain(&mut agent, &mut env, seed, cfg.run.max_ticks, |_| {}));
         }
     }
     println!(

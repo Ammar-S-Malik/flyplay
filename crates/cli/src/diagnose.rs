@@ -44,7 +44,7 @@ pub fn diagnose(cfg: &Config, graph: Option<&Path>, ticks: u32) -> Result<()> {
     println!("  furthest reachable neuron: {max_hop} hops; unreachable: {unreachable}");
 
     // Fixed images, one per brain.
-    let view = &agent.view;
+    let view = &cfg.view;
     let images = [vec![view.empty; view.pixels()], patch(view, 2, -2), patch(view, 2, 2), patch(view, 3, 0), {
         let mut img = vec![0.0; view.pixels()];
         view.render(&Game::new(cfg.game.clone(), cfg.run.layouts[0], cfg.run.seed), &mut img);

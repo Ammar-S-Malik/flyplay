@@ -3,6 +3,7 @@
 mod config;
 mod decoding;
 mod diagnose;
+mod evolve;
 mod play;
 
 use std::path::PathBuf;
@@ -124,6 +125,21 @@ enum Cmd {
         #[arg(long)]
         held_out: bool,
     },
+    /// Stage A: evolve per-cell-type gains with evolution strategies.
+    Evolve {
+        #[arg(long, default_value = "configs/doom-turning.toml")]
+        config: PathBuf,
+        #[arg(long)]
+        graph: Option<PathBuf>,
+        #[arg(long, default_value_t = 50)]
+        generations: u32,
+        /// Folder for log.csv, gains.tsv and best.tsv.
+        #[arg(long)]
+        out: PathBuf,
+        /// Start from gains saved by an earlier run instead of the config's uniform gain.
+        #[arg(long)]
+        init: Option<PathBuf>,
+    },
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -165,6 +181,9 @@ fn main() -> Result<()> {
         }
         Cmd::Play { config, graph, random, games, held_out } => {
             play::play(&config::load(&config)?, graph.as_deref(), random, games, held_out)?
+        }
+        Cmd::Evolve { config, graph, generations, out, init } => {
+            evolve::evolve(&config::load(&config)?, graph.as_deref(), generations, &out, init.as_deref())?
         }
     }
     Ok(())

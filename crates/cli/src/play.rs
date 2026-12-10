@@ -20,7 +20,7 @@ fn image_side(cfg: &Config) -> usize {
 }
 
 /// `n` games of whichever game the config names; Snake games play `layouts`.
-fn make_env(cfg: &Config, layouts: &[u32], n: usize) -> Result<Box<dyn Env>> {
+pub fn make_env(cfg: &Config, layouts: &[u32], n: usize) -> Result<Box<dyn Env>> {
     Ok(match &cfg.doom {
         Some(d) => Box::new(DoomEnv::new(d, n)?),
         None => Box::new(SnakeEnv::new(cfg.game.clone(), cfg.view.clone(), layouts.to_vec(), n)),

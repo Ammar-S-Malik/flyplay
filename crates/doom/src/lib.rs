@@ -32,6 +32,18 @@ pub struct DoomConfig {
     pub forward: bool,
     /// Flip images left to right: a control for whether steering follows what the fly sees.
     pub mirror: bool,
+    /// Render resolution, such as `160x120` (training) or `640x480` (demos). The fly's image is
+    /// always squashed to `side` × `side` grey.
+    pub resolution: String,
+    /// Render in colour; the fly still sees grey (BT.709 luminance).
+    pub color: bool,
+    /// Show the game window.
+    pub visible: bool,
+    /// Run at Doom's own speed, 35 tics per second, for watching.
+    pub realtime: bool,
+    /// Record game 0 into this folder (game.mp4, tics.csv, eye.bin) for `flyplay watch`.
+    #[serde(skip)]
+    pub record: Option<PathBuf>,
 }
 
 impl Default for DoomConfig {
@@ -45,6 +57,11 @@ impl Default for DoomConfig {
             side: 32,
             forward: true,
             mirror: false,
+            resolution: "160x120".into(),
+            color: false,
+            visible: false,
+            realtime: false,
+            record: None,
         }
     }
 }
@@ -94,6 +111,16 @@ impl DoomEnv {
                 .args(["--side", &cfg.side.to_string()])
                 .args(cfg.forward.then_some("--forward"))
                 .args(cfg.mirror.then_some("--mirror"))
+                .args(["--res", &cfg.resolution])
+                .args(cfg.color.then_some("--color"))
+                .args(cfg.visible.then_some("--visible"))
+                .args(cfg.realtime.then_some("--realtime"))
+                .args(
+                    cfg.record
+                        .iter()
+                        .filter(|_| k == 0)
+                        .flat_map(|p| [std::ffi::OsStr::new("--record"), p.as_os_str()]),
+                )
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::inherit())

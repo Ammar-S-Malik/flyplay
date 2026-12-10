@@ -60,7 +60,7 @@ ViZDoom is C++ with an official Python API, so the brain goes to Python instead 
 
 ## Speed
 
-ViZDoom runs a few thousand frames per second per core, far slower than the Snake crate. Plan for it:
+Measured here (see [notes/2026-12-09-doom-speed.md](notes/2026-12-09-doom-speed.md)): about 5,000 decisions per second for one ViZDoom process at these settings and 15,000 with 8, against about 430 per second for 16 brains on the real connectome. The brain, not Doom, sets the pace. Still:
 
 - Lowest resolution, no sound, no on-screen HUD.
 - Frame skip of 4.

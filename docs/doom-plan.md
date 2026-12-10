@@ -1,5 +1,7 @@
 # FlyPlay: Doom plan
 
+> Finished and superseded by [body-plan.md](body-plan.md): Stage A on health gathering reached 20.8 medkits per episode on fresh episodes ([demo.md](demo.md)). Kept as the record of the Doom phase.
+
 Doom (through ViZDoom) becomes FlyPlay's main game. Snake stays as the fast test environment: milestones 1 and 2 are already built on it, and every brain change must keep working there before it goes to Doom. Everything else in [design.md](design.md) stays: the connectome crate, the rate-model simulator, evolution then dopamine learning, and the controls.
 
 ## Why Doom

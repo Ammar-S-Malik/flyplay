@@ -195,6 +195,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "flyplay-body"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "serde",
+]
+
+[[package]]
 name = "flyplay-brain"
 version = "0.1.0"
 dependencies = [
@@ -210,6 +218,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
+ "flyplay-body",
  "flyplay-brain",
  "flyplay-connectome",
  "flyplay-doom",

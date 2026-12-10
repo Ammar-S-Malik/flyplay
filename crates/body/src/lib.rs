@@ -1,0 +1,249 @@
+//! A simulated fly body: NeuroMechFly v2 through FlyGym (`flygym-gymnasium` 1.3.2),
+//! run in Python worker processes (`python/body/worker.py`) driven over pipes.
+//!
+//! One process per fly. Each decision sends every fly a left and a right descending
+//! drive; FlyGym's CPG network turns them into leg movements. Each reply gives the
+//! fly's position, heading and both eyes' ommatidia.
+
+use std::io::{BufReader, BufWriter, Read, Write};
+use std::path::PathBuf;
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+
+use anyhow::{bail, ensure, Context, Result};
+use serde::Deserialize;
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct BodyConfig {
+    /// Python with FlyGym installed (the `python/` uv project's environment).
+    pub python: PathBuf,
+    pub worker: PathBuf,
+    /// Render the compound eyes once per decision.
+    pub vision: bool,
+    /// Seconds of fly time per decision.
+    pub decision: f32,
+    /// FlyGym's own controller at every physics step, with its stumbling and retraction
+    /// reflexes, instead of the lean loop (about 3.5 times slower).
+    pub exact: bool,
+}
+
+impl Default for BodyConfig {
+    fn default() -> Self {
+        let python = if cfg!(windows) { "python/.venv/Scripts/python.exe" } else { "python/.venv/bin/python" };
+        BodyConfig {
+            python: python.into(),
+            worker: "python/body/worker.py".into(),
+            vision: true,
+            decision: 0.05,
+            exact: false,
+        }
+    }
+}
+
+const READY: &[u8; 8] = b"FLYBODY1";
+const FLIPPED: u8 = 1;
+/// Two channels per ommatidium: yellow (R7y/R8y) and pale (R7p/R8p).
+pub const CHANNELS: usize = 2;
+
+/// Where a fly is after a decision.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct BodyState {
+    /// Thorax position in millimetres.
+    pub x: f32,
+    pub y: f32,
+    /// Heading in degrees, counter-clockwise from +x.
+    pub heading: f32,
+    pub flipped: bool,
+}
+
+struct Worker {
+    child: Child,
+    tx: BufWriter<ChildStdin>,
+    rx: BufReader<ChildStdout>,
+}
+
+pub struct BodyEnv {
+    pub cfg: BodyConfig,
+    workers: Vec<Worker>,
+    /// Ommatidia per eye (0 without vision).
+    per_eye: usize,
+    states: Vec<BodyState>,
+    /// Per fly: eye (L, R) × ommatidium × channel, 0–255.
+    eyes: Vec<u8>,
+}
+
+impl BodyEnv {
+    /// Start `n` flies, one worker process each. Call [`BodyEnv::reset_each`] before stepping.
+    pub fn new(cfg: &BodyConfig, n: usize) -> Result<BodyEnv> {
+        ensure!(n > 0, "need at least one fly");
+        ensure!(cfg.python.exists(), "no Python at {}: run `uv sync` in python/", cfg.python.display());
+        ensure!(cfg.worker.exists(), "no worker script at {}", cfg.worker.display());
+        let mut workers = Vec::with_capacity(n);
+        for _ in 0..n {
+            let mut child = Command::new(&cfg.python)
+                .arg(&cfg.worker)
+                .args(["--decision", &cfg.decision.to_string()])
+                .args((!cfg.vision).then_some("--no-vision"))
+                .args(cfg.exact.then_some("--exact"))
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::inherit())
+                .spawn()
+                .with_context(|| format!("starting {} {}", cfg.python.display(), cfg.worker.display()))?;
+            let tx = BufWriter::new(child.stdin.take().unwrap());
+            let rx = BufReader::new(child.stdout.take().unwrap());
+            workers.push(Worker { child, tx, rx });
+        }
+        let mut per_eye = None;
+        for w in &mut workers {
+            let mut hello = [0u8; 12];
+            w.rx.read_exact(&mut hello).context("body worker exited during start-up (its error is above)")?;
+            if &hello[..8] != READY {
+                bail!("body worker sent {:?} instead of its ready message", &hello[..8]);
+            }
+            let n = u32::from_le_bytes(hello[8..].try_into().unwrap()) as usize;
+            ensure!(per_eye.is_none_or(|p| p == n), "workers disagree on ommatidia per eye");
+            per_eye = Some(n);
+        }
+        let per_eye = per_eye.unwrap();
+        Ok(BodyEnv {
+            cfg: cfg.clone(),
+            workers,
+            per_eye,
+            states: vec![BodyState::default(); n],
+            eyes: vec![0; n * 2 * per_eye * CHANNELS],
+        })
+    }
+
+    pub fn batch(&self) -> usize {
+        self.states.len()
+    }
+
+    /// Ommatidia per eye: 721 in NeuroMechFly v2, 0 without vision.
+    pub fn ommatidia_per_eye(&self) -> usize {
+        self.per_eye
+    }
+
+    pub fn state(&self, b: usize) -> BodyState {
+        self.states[b]
+    }
+
+    /// Fly `b`'s eyes: eye (L, R) × ommatidium × channel (yellow, pale), 0–255.
+    pub fn eyes(&self, b: usize) -> &[u8] {
+        let n = 2 * self.per_eye * CHANNELS;
+        &self.eyes[b * n..(b + 1) * n]
+    }
+
+    /// Start a new episode for every fly, fly `b` on `seeds[b]`.
+    pub fn reset_each(&mut self, seeds: &[u64]) {
+        assert_eq!(seeds.len(), self.batch());
+        for (k, s) in seeds.iter().enumerate() {
+            let mut msg = vec![b'R'];
+            msg.extend(s.to_le_bytes());
+            self.send(k, &msg);
+        }
+        self.read_all();
+    }
+
+    /// One decision for every fly: `drives[b]` is fly `b`'s left and right descending drive.
+    /// Equal drives walk straight; a weaker side turns the fly toward that side. FlyGym's
+    /// range is −0.5 (walk backward) to 1.5.
+    pub fn step(&mut self, drives: &[[f32; 2]]) {
+        assert_eq!(drives.len(), self.batch());
+        for (k, [l, r]) in drives.iter().enumerate() {
+            let mut msg = vec![b'S'];
+            msg.extend(l.to_le_bytes());
+            msg.extend(r.to_le_bytes());
+            self.send(k, &msg);
+        }
+        self.read_all();
+    }
+
+    fn send(&mut self, k: usize, bytes: &[u8]) {
+        let tx = &mut self.workers[k].tx;
+        tx.write_all(bytes).and_then(|_| tx.flush()).expect("body worker stopped (its error is above)");
+    }
+
+    fn read_all(&mut self) {
+        let n = 2 * self.per_eye * CHANNELS;
+        for k in 0..self.workers.len() {
+            let rx = &mut self.workers[k].rx;
+            let mut head = [0u8; 13];
+            rx.read_exact(&mut head).expect("body worker stopped (its error is above)");
+            rx.read_exact(&mut self.eyes[k * n..(k + 1) * n]).expect("body worker stopped (its error is above)");
+            let f = |i: usize| f32::from_le_bytes(head[i..i + 4].try_into().unwrap());
+            self.states[k] = BodyState { x: f(0), y: f(4), heading: f(8), flipped: head[12] & FLIPPED != 0 };
+        }
+    }
+}
+
+impl Drop for BodyEnv {
+    fn drop(&mut self) {
+        for w in &mut self.workers {
+            let _ = w.tx.write_all(b"Q").and_then(|_| w.tx.flush());
+        }
+        for w in &mut self.workers {
+            if w.child.wait().is_err() {
+                let _ = w.child.kill();
+            }
+        }
+    }
+}
+
+/// Signed change in heading from `a` to `b`, in degrees, within ±180.
+pub fn turned(a: f32, b: f32) -> f32 {
+    (b - a + 540.0).rem_euclid(360.0) - 180.0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn heading_changes_wrap() {
+        assert_eq!(turned(170.0, -170.0), 20.0);
+        assert_eq!(turned(-170.0, 170.0), -20.0);
+        assert_eq!(turned(10.0, 30.0), 20.0);
+    }
+
+    /// The worker needs the `python/` environment; skip where it isn't installed (as in CI).
+    fn cfg() -> Option<BodyConfig> {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let d = BodyConfig::default();
+        let c = BodyConfig { python: root.join(&d.python), worker: root.join(&d.worker), ..d };
+        let has_flygym = c.python.exists()
+            && Command::new(&c.python)
+                .args(["-c", "import flygym_gymnasium"])
+                .output()
+                .is_ok_and(|o| o.status.success());
+        if has_flygym {
+            Some(c)
+        } else {
+            eprintln!("skipping: no FlyGym environment at {}", c.python.display());
+            None
+        }
+    }
+
+    #[test]
+    fn flies_walk_turn_and_repeat() {
+        let Some(cfg) = cfg() else { return };
+        let mut env = BodyEnv::new(&cfg, 3).unwrap();
+        assert_eq!(env.ommatidia_per_eye(), 721);
+        let run = |env: &mut BodyEnv| {
+            env.reset_each(&[0, 0, 0]);
+            let start: Vec<BodyState> = (0..3).map(|b| env.state(b)).collect();
+            for _ in 0..10 {
+                env.step(&[[1.0, 1.0], [0.4, 1.2], [1.2, 0.4]]);
+            }
+            let end: Vec<BodyState> = (0..3).map(|b| env.state(b)).collect();
+            (start, end, env.eyes(0).to_vec())
+        };
+        let (s, e, eyes) = run(&mut env);
+        let dist = ((e[0].x - s[0].x).powi(2) + (e[0].y - s[0].y).powi(2)).sqrt();
+        assert!(dist > 3.0, "walked only {dist} mm in 0.5 s");
+        assert!(turned(s[1].heading, e[1].heading) > 30.0, "weaker left drive should turn left");
+        assert!(turned(s[2].heading, e[2].heading) < -30.0, "weaker right drive should turn right");
+        assert!(eyes.iter().any(|&v| v > 0), "the eyes see something");
+        assert_eq!(run(&mut env).1, e, "same seed and drives must give the same walk");
+    }
+}

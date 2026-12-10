@@ -1,5 +1,6 @@
 //! `flyplay`: build graphs, check the simulator, and play Snake.
 
+mod body;
 mod config;
 mod decoding;
 mod diagnose;
@@ -169,6 +170,19 @@ enum Cmd {
         #[arg(long)]
         init: Option<PathBuf>,
     },
+    /// Drive simulated fly bodies with random drives and time them (FlyGym).
+    BodySpeed {
+        /// Numbers of flies to time, each in its own worker process.
+        #[arg(long, value_delimiter = ',', default_value = "1,8,16")]
+        flies: Vec<usize>,
+        #[arg(long, default_value_t = 20)]
+        decisions: usize,
+        #[arg(long)]
+        no_vision: bool,
+        /// FlyGym's own controller at every physics step instead of the lean loop.
+        #[arg(long)]
+        exact: bool,
+    },
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -181,6 +195,7 @@ enum ControlKind {
 
 fn main() -> Result<()> {
     match Cli::parse().cmd {
+        Cmd::BodySpeed { flies, decisions, no_vision, exact } => body::speed(&flies, decisions, !no_vision, exact)?,
         Cmd::Import { dir, out, min_syn, modulatory_sign } => {
             let t = Instant::now();
             let c = flywire::import_dir(&dir, &flywire::ImportOptions { min_syn, modulatory_sign })?;

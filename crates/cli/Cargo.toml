@@ -12,6 +12,7 @@ clap.workspace = true
 flyplay-brain.workspace = true
 flyplay-connectome.workspace = true
 flyplay-doom.workspace = true
+flyplay-body.workspace = true
 flyplay-snake.workspace = true
 flyplay-train.workspace = true
 flyplay-vision.workspace = true

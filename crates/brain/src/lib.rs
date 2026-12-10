@@ -364,9 +364,7 @@ mod tests {
             pm.gain[i] = if b == 17 { 1.0 } else { 0.1 * b as f32 };
         }
         one.ext[0] = 0.8;
-        for b in 0..20 {
-            many.ext[b] = 0.8;
-        }
+        many.ext[..20].fill(0.8);
         for _ in 0..30 {
             one.step(&p1);
             many.step(&pm);

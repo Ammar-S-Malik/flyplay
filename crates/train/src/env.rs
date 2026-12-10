@@ -148,9 +148,9 @@ mod tests {
                 assert_eq!((o.reward, o.got_food, o.died, o.done), (s.reward, s.ate, s.died, s.done()));
             }
         }
-        for b in 0..4 {
-            assert_eq!(env.summary(b).ticks, direct.games[b].ticks);
-            assert_eq!(env.summary(b).level, direct.games[b].layout);
+        for (b, g) in direct.games.iter().enumerate() {
+            assert_eq!(env.summary(b).ticks, g.ticks);
+            assert_eq!(env.summary(b).level, g.layout);
         }
         let mut img = vec![0.0; env.image_side().pow(2)];
         env.render(1, &mut img);

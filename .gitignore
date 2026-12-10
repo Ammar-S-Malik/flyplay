@@ -28,3 +28,10 @@ rustc-ice-*.txt
 
 # Experiment outputs
 /results/
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+_vizdoom.ini
+_vizdoom/

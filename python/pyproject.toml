@@ -1,0 +1,13 @@
+[project]
+name = "flyplay-python"
+version = "0.1.0"
+description = "Python side of FlyPlay: the ViZDoom game workers and analysis scripts"
+license = "MIT OR Apache-2.0"
+requires-python = ">=3.10,<3.13"
+dependencies = [
+    "numpy",
+    "vizdoom",
+]
+
+[tool.uv]
+package = false

@@ -2,7 +2,7 @@
 
 **This is FlyPlay's only plan.** It replaces the earlier design, Doom, body and Doom-level plans (they are in git history before 2026-12-10). Everything already built feeds into it; what is parked is listed under [Parked work](#parked-work).
 
-The FlyWire fruit-fly connectome (139,255 neurons, 3.7 million connections) drives a kart in Super Mario Kart (SNES). Its eyes see the race screen, its steering descending neurons (DNa01, DNa02) turn the kart, and the kart accelerates on its own. Every claim is tested against control graphs of the same size, a mirror test and lesions, as the Doom phase was.
+The FlyWire fruit-fly connectome (139,255 neurons, 3.7 million connections) drives a kart in Super Mario Kart (SNES). Its eyes see the race screen, its steering descending neurons (DNa01, DNa02) turn the kart, and the kart accelerates on its own. Once steering is trained, its stop neurons get the brake. Every claim is tested against control graphs of the same size, a mirror test and lesions, as the Doom phase was.
 
 ## Why Super Mario Kart
 
@@ -17,6 +17,7 @@ The FlyWire fruit-fly connectome (139,255 neurons, 3.7 million connections) driv
 2. **It steers from what it sees.** Flipping the screen left to right breaks the real fly's driving and not the controls'.
 3. **Regions do their known jobs.** Removing the central complex hurts steering; removing the mushroom body stops learning from reward (Stage B).
 4. **It generalises.** A fly trained on some courses drives courses it never trained on.
+5. **It brakes for what it sees.** Given a brake, the trained fly brakes before sharp corners rather than at random, does better than a kart that always accelerates, and stops braking when its stop neurons are removed.
 
 A negative result on any claim is still a result and is written up the same way.
 
@@ -61,7 +62,7 @@ A negative result on any claim is still a result and is written up the same way.
 
 - **Time Trial first.** One kart, no CPU opponents and no items, so every episode is deterministic from its save state, and the score is driving alone.
 - **Courses:** the Mario Circuit courses suit a first try (wide road, clear edges). Train on two or three courses from the early cups; hold out at least one course from a later cup, never used for training or tuning. Write the split into the config.
-- **Grand Prix later.** CPU opponents and items come after Stage A works, for the film (milestone 6).
+- **Grand Prix later.** CPU opponents and items come after Stage A works, for the film (milestone 7).
 
 ### Observation
 
@@ -69,9 +70,11 @@ The 1-player screen is split: the race view on top, the course map below. The wo
 
 ### Actions
 
-- **Accelerate is always held.** The fly only steers, as it only steered in Doom.
+- **Accelerate is always held.** Through Stage A the fly only steers, as it only steered in Doom.
 - **Steering:** DNa01/02 left − right through the change-based readout. SNES steering is digital, so a proportional turn is held for part of each decision: with a frame skip of 4, a turn of strength 0.5 holds left or right for 2 of the 4 frames.
-- **Later:** a hop or drift button from a second readout group, if Stage A plateaus on tight corners.
+- **Brake (milestone 5):** a second readout from the fly's stop and backward-walking descending neurons: MDN (already used for backing in the parked Doom-level work) and the Brake stop neurons (Sapkal et al., 2024; check their FlyWire IDs before relying on them). Its change-based signal, through the same pulse width, holds brake (Y) for part of each decision. Accelerate stays held, and brake overrides it, so a silent readout drives exactly as Stage A does.
+- **Full throttle (optional, after the brake works):** the forward-walking descending neurons oDN1 and DNp09 (Bidaye et al., 2020) against the stop group, as a duty cycle on accelerate. Only if brake-only control works and leaves speed on the table.
+- **Later:** a hop or drift button from a third readout group, if Stage A plateaus on tight corners.
 
 ### Score
 
@@ -110,14 +113,20 @@ Every row: fixed episode seeds and start states, the same for every condition; 1
 | Stage A, real and 2+ controls with the same budget | Evolved gains | 1 |
 | Stage B, frozen vs learning, mushroom body removed | Dopamine learning | 3 |
 | Held-out course | Never trained on | 4 |
+| Brake: always accelerate; random brake; brake by a hand-coded corner rule | No brain on the brake | Floors and a ceiling for 5 |
+| Brake: real and 2+ controls, same budget | Brake readout on, steering gains from Stage A | 5 |
+| Brake: stop neurons removed | MDN and Brake neurons silenced | 5 |
+
+The mirror row says nothing about braking, since flipping the screen shouldn't change speed. Claim 5 rests instead on when the fly brakes: brake against the sharpness of the curve ahead (from the kart's position on the course in RAM, used for analysis only).
 
 **Inside the brain:** log which neurons fire before left and right turns, and whether central-complex activity tracks the curve ahead, so the write-up shows what the fly does, not only its score.
 
 ## Learning
 
 1. **Stage A: evolution strategies**, as in Doom: per-cell-type log-gains (8,779 numbers), plasticity off, fitness = checkpoints per episode. Every member drives the same episodes each generation. Validate on fixed seeds every 5 generations.
-2. **Stage B: dopamine learning** on Kenyon cell → MBON synapses, with SuperFly64's three-factor rule reimplemented (not copied: see Related work). New progress fires PAM (reward); off road, wrong way and falls fire PPL1 (punishment).
-3. **Stage A′ (optional):** evolve for how much the fly improves during Stage B rather than how well it starts.
+2. **Stage A with brake (milestone 5):** the same evolution, starting from the Stage A gains, with the brake readout on and the same fitness. Braking only costs time, so evolution keeps it only where it saves more on the corners than it loses.
+3. **Stage B: dopamine learning** on Kenyon cell → MBON synapses, with SuperFly64's three-factor rule reimplemented (not copied: see Related work). New progress fires PAM (reward); off road, wrong way and falls fire PPL1 (punishment).
+4. **Stage A′ (optional):** evolve for how much the fly improves during Stage B rather than how well it starts.
 
 Every condition gets the same budget: generations, population, episodes and seeds.
 
@@ -143,11 +152,13 @@ Don't start a step until the gate before it passes.
     - If the untrained signal is too weak: the engineered-input route from the Doom-level work (the road edge ahead drives LC10a/LC10d on its side), labelled as engineered in every result.
 4. **Stage A.** `flyplay evolve --config configs/stage-a-smk.toml`, real graph and 2 controls, same budget.
     - *Gate: the trained fly beats the untrained one on fresh episodes and on the held-out course.*
-5. **Stage B.** Dopamine learning; frozen vs learning; mushroom body removed.
+5. **Brake.** Add the brake readout to the Stage A fly and evolve again from its gains, real graph and 2 controls, same budget. Test where braking pays: at 50cc nearly every corner on the Mario Circuit courses can be taken flat out, so add 100cc save states and at least one tight course. First check that the hand-coded corner rule beats always-accelerate there; if it doesn't, braking can't help on that course, so pick another.
+    - *Gate: the braking fly beats always-accelerate and random brake on fresh episodes, brakes more before sharp curves than on straights, and loses that when its stop neurons are removed.*
+6. **Stage B.** Dopamine learning; frozen vs learning; mushroom body removed.
     - *Gate: with learning on, the fly improves within a session; frozen and MB-removed brains don't.*
-6. **Grand Prix and film.** CPU opponents, items as a later option; drift from a second readout if needed; video of the real wiring and a control from the same start states.
+7. **Grand Prix and film.** CPU opponents, items as a later option; drift from a second readout if needed; video of the real wiring and a control from the same start states.
     - *Gate: a scored table for every condition and one video per condition.*
-7. **Lesions and write-up.** Central complex and mushroom body removed; 5 seeds per condition; the held-out course table.
+8. **Lesions and write-up.** Central complex, mushroom body and stop neurons removed; 5 seeds per condition; the held-out course table.
 
 ## Risks
 
@@ -160,6 +171,8 @@ Don't start a step until the gate before it passes.
 | Digital steering too coarse | The fly zigzags on straights | Pulse-width steering (above); a dead zone in the readout |
 | Random graphs do as well as the real one | Claim 1 fails | Report it; check region-level structure with the lesions |
 | Fixed save states let the fly memorise one run | Scores high on its training course only | Several start states per course; random start jitter (a few frames of random steering); the held-out course |
+| Braking never pays | Evolution drives the brake readout silent; always-accelerate matches the braking fly | Faster class, tighter courses, heavier cost for walls and off road; if the corner rule can't beat always-accelerate either, report that braking doesn't matter there |
+| Brake noise makes the kart slow | Untrained or early brake rows trip the stuck timeout | A dead zone on the brake readout; start evolution from the Stage A gains, not from scratch |
 | ROM and licensing | — | The ROM is user-supplied and never committed; see Attribution |
 
 ## Parked work
@@ -173,9 +186,9 @@ Kept in the repo, built and tested, but off this plan's path:
 
 ## Honesty notes for the write-up
 
-- The emulator presses accelerate; the brain only steers (and later drifts).
+- The emulator holds accelerate. Through Stage A the brain only steers; from milestone 5 it also decides when to brake, overriding accelerate. Say which applies to each result.
 - What the fly sees is a 32 × 32 grey squash of the race view, fed to photoreceptors by image half, not a model of a fly's optics.
-- Progress, off-road and wrong-way signals come from the game's RAM. They score the fly and, in Stage B, drive dopamine neurons; they are never input to its eyes or steering, unless the engineered-input fallback is used, and then it is labelled.
+- Progress, off-road and wrong-way signals come from the game's RAM. They score the fly and, in Stage B, drive dopamine neurons; they are never input to its eyes, steering or brake, unless the engineered-input fallback is used, and then it is labelled.
 - Every result comes with its controls, mirror row and lesion rows, not only the best run.
 
 ## Related work

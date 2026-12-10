@@ -225,6 +225,7 @@ dependencies = [
  "flyplay-snake",
  "flyplay-train",
  "flyplay-vision",
+ "flyplay-wad",
  "rand",
  "rand_chacha",
  "serde",
@@ -283,6 +284,13 @@ dependencies = [
  "flate2",
  "flyplay-connectome",
  "serde",
+]
+
+[[package]]
+name = "flyplay-wad"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
 ]
 
 [[package]]

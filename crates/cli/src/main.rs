@@ -8,7 +8,7 @@ mod evolve;
 mod play;
 mod watch;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use anyhow::{bail, Result};
@@ -186,6 +186,13 @@ enum Cmd {
         #[arg(long, default_value_t = 4.0)]
         offset: f32,
     },
+    /// List a WAD's maps, or summarise one: sectors, walls, things.
+    Wad {
+        #[arg(long, default_value = "data/freedoom2.wad")]
+        file: PathBuf,
+        #[arg(long)]
+        map: Option<String>,
+    },
     /// Body milestone 3: task T1, walking to bright pillars, closed loop.
     T1 {
         #[arg(long, default_value = "configs/body.toml")]
@@ -238,6 +245,7 @@ fn main() -> Result<()> {
             }
             body::t1(&cfg, graph.as_deref(), policy, episodes, decisions)?
         }
+        Cmd::Wad { file, map } => wad_info(&file, map.as_deref())?,
         Cmd::BodySpeed { flies, decisions, no_vision, exact } => body::speed(&flies, decisions, !no_vision, exact)?,
         Cmd::Import { dir, out, min_syn, modulatory_sign } => {
             let t = Instant::now();
@@ -310,5 +318,35 @@ fn stats(graph: &PathBuf, batches: &[usize], steps: usize) -> Result<()> {
         let eps = c.csr.nnz() as f64 * b as f64 / (ms / 1e3);
         println!("{b:>6} {ms:>12.3} {:>16.4} {eps:>14.3e}", ms / b as f64);
     }
+    Ok(())
+}
+
+fn wad_info(file: &Path, map: Option<&str>) -> Result<()> {
+    let wad = flyplay_wad::Wad::open(file)?;
+    let Some(name) = map else {
+        println!("{}: {} lumps; maps {}", file.display(), wad.lumps.len(), wad.maps().join(" "));
+        return Ok(());
+    };
+    let m = wad.map(name)?;
+    let (xs, ys): (Vec<i16>, Vec<i16>) = m.vertices.iter().map(|v| (v.x, v.y)).unzip();
+    let span = |v: &[i16]| v.iter().max().unwrap() - v.iter().min().unwrap();
+    println!(
+        "{}: {} vertices, {} walls ({} two-sided), {} sectors ({} damaging), {} things; {} × {} map units",
+        m.name,
+        m.vertices.len(),
+        m.linedefs.len(),
+        m.linedefs.iter().filter(|l| l.back.is_some()).count(),
+        m.sectors.len(),
+        m.sectors.iter().filter(|s| s.damaging()).count(),
+        m.things.len(),
+        span(&xs),
+        span(&ys)
+    );
+    use flyplay_wad::ThingClass::*;
+    for class in [PlayerStart, Health, Monster] {
+        println!("  {class:?}: {}", m.things.iter().filter(|t| t.class() == class).count());
+    }
+    let lights: Vec<i16> = m.sectors.iter().map(|s| s.light).collect();
+    println!("  sector light {} to {}", lights.iter().min().unwrap(), lights.iter().max().unwrap());
     Ok(())
 }

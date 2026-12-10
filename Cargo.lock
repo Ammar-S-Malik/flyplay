@@ -212,6 +212,7 @@ dependencies = [
  "clap",
  "flyplay-brain",
  "flyplay-connectome",
+ "flyplay-doom",
  "flyplay-snake",
  "flyplay-train",
  "flyplay-vision",
@@ -230,6 +231,16 @@ dependencies = [
  "flate2",
  "rand",
  "rand_chacha",
+]
+
+[[package]]
+name = "flyplay-doom"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "flyplay-brain",
+ "flyplay-train",
+ "serde",
 ]
 
 [[package]]

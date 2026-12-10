@@ -22,6 +22,10 @@ pub struct ReadoutConfig {
     /// the left-minus-right difference with this time constant, in game ticks.
     /// `0` turns it off and reads the raw difference.
     pub baseline_ticks: f32,
+    /// Proportional steering when above 0: past the threshold, the turn grows with the
+    /// signal and reaches full strength (±127) this far beyond it. `0` gives plain
+    /// left, straight or right (−1, 0, 1).
+    pub proportional: f32,
 }
 
 impl Default for ReadoutConfig {
@@ -31,12 +35,17 @@ impl Default for ReadoutConfig {
             threshold: 0.01,
             ipsilateral: true,
             baseline_ticks: 0.0,
+            proportional: 0.0,
         }
     }
 }
 
-/// `-1` turn left, `0` straight, `1` turn right.
+/// Negative turns left, `0` goes straight, positive turns right. Plain readouts give
+/// −1, 0 or 1; proportional ones give a strength up to ±127 ([`FULL_TURN`]).
 pub type Turn = i8;
+
+/// The strongest proportional turn.
+pub const FULL_TURN: Turn = 127;
 
 pub struct Readout {
     pub left: Vec<u32>,
@@ -92,12 +101,17 @@ impl Readout {
         if !self.cfg.ipsilateral {
             d = -d;
         }
-        if d > self.cfg.threshold {
-            -1
-        } else if d < -self.cfg.threshold {
-            1
+        let excess = d.abs() - self.cfg.threshold;
+        if excess <= 0.0 {
+            return 0;
+        }
+        // More left-side activity (d > 0) turns left.
+        let dir: Turn = if d > 0.0 { -1 } else { 1 };
+        if self.cfg.proportional > 0.0 {
+            let strength = (excess / self.cfg.proportional).min(1.0);
+            dir * ((strength * FULL_TURN as f32).round() as Turn).max(1)
         } else {
-            0
+            dir
         }
     }
 
@@ -160,6 +174,31 @@ mod tests {
 
         ro.reset();
         assert_eq!(ro.signal(&brain, 0), ro.difference(&brain, 0));
+    }
+
+    #[test]
+    fn proportional_turns_grow_with_the_signal() {
+        let c = synthetic(&SynthOptions { neurons: 4000, fan_in: 0, seed: 1 });
+        let cfg = ReadoutConfig { threshold: 0.05, proportional: 0.2, ..Default::default() };
+        let mut ro = Readout::new(&c, cfg).unwrap();
+        let mut brain = Brain::new(&c, BrainConfig { tau: 1.0, ..Default::default() }, 4);
+        let p = Params::uniform(c.n_cell_types(), 4, &brain.cfg);
+        let bs = brain.batch();
+        // Left drive of 0.03 (below threshold), 0.15 (halfway to full) and 0.6 (past full); one right.
+        for (b, v) in [(0, 0.03), (1, 0.15), (2, 0.6)] {
+            for &i in &ro.left {
+                brain.ext[i as usize * bs + b] = v;
+            }
+        }
+        for &i in &ro.right {
+            brain.ext[i as usize * bs + 3] = 0.15;
+        }
+        brain.step(&p);
+        let t: Vec<Turn> = (0..4).map(|b| ro.turn(&brain, b)).collect();
+        assert_eq!(t[0], 0);
+        assert!((-80..=-48).contains(&t[1]), "about half a left turn, got {}", t[1]);
+        assert_eq!(t[2], -FULL_TURN);
+        assert_eq!(t[3], -t[1]);
     }
 
     #[test]

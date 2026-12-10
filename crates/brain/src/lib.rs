@@ -30,7 +30,7 @@ use serde::{Deserialize, Serialize};
 /// a tick 2.5–4× slower than on a fresh brain. Nothing this small affects behaviour.
 pub const RATE_FLOOR: f32 = 1e-30;
 
-pub use readout::{Readout, ReadoutConfig, Turn};
+pub use readout::{Readout, ReadoutConfig, Turn, FULL_TURN};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]

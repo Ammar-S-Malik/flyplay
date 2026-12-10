@@ -52,7 +52,7 @@ pub struct TickProbe {
 }
 
 pub fn turn_name(t: Turn) -> &'static str {
-    match t {
+    match t.signum() {
         -1 => "Left",
         1 => "Right",
         _ => "Straight",
@@ -208,8 +208,8 @@ fn step_and_track(env: &mut (impl Env + ?Sized), turns: &[Turn], outcomes: &mut 
     for (((t, o), &turn), live) in track.iter_mut().zip(outcomes.iter()).zip(turns).zip(live) {
         if live {
             t.died |= o.died;
-            t.left += (turn == -1) as u32;
-            t.right += (turn == 1) as u32;
+            t.left += (turn < 0) as u32;
+            t.right += (turn > 0) as u32;
         }
     }
 }

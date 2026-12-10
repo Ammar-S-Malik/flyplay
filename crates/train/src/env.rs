@@ -80,7 +80,7 @@ impl SnakeEnv {
 }
 
 pub fn turn_to_action(t: Turn) -> Action {
-    match t {
+    match t.signum() {
         -1 => Action::Left,
         1 => Action::Right,
         _ => Action::Straight,

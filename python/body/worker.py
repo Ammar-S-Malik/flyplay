@@ -55,7 +55,11 @@ def make_sim(vision: bool, timestep: float, pillars=(), shade: float = 1.0, roam
         # A camera that follows the fly from behind and above, without turning with it.
         fly.model.find("body", "Thorax").add(
             "camera", name="follow", mode="track", pos=(0, -16, 14), xyaxes=(1, 0, 0, 0, 0.66, 0.75), fovy=50)
-    arena = FlatTerrain()
+    # FlyGym's default floor is drawn 100 mm out (it collides everywhere); past it the eyes see a
+    # white void, which flies reach within a T1 episode. Draw it 1 m out instead.
+    arena = FlatTerrain(size=(1000, 1000))
+    for mat in arena.root_element.find_all("material"):
+        mat.texrepeat = (100, 100)  # keep FlyGym's 10 mm squares
     if plain_floor:
         # One grey instead of FlyGym's chequers, whose edges flow past the eyes as the fly walks.
         for tex in arena.root_element.find_all("texture"):
@@ -210,7 +214,8 @@ class Body:
                 cv2.putText(img, name, (x, 206), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 1, cv2.LINE_AA)
         lines = [self.label, f"{t:4.1f} s   pillars touched {self.total}"]
         for i, text in enumerate(l for l in lines if l):
-            cv2.putText(img, text, (230, 40 + 32 * i), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255, 255, 255), 2, cv2.LINE_AA)
+            for colour, width in (((0, 0, 0), 5), ((255, 255, 255), 2)):  # outlined, readable on any background
+                cv2.putText(img, text, (230, 40 + 32 * i), cv2.FONT_HERSHEY_SIMPLEX, 0.8, colour, width, cv2.LINE_AA)
         return img
 
     def save(self):

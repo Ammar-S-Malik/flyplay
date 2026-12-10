@@ -98,7 +98,16 @@ SuperTuxKart 1.5 (pystk2) ──────────────────
 - `crates/stk`: `StkEnv`, copied from `DoomEnv`. One worker process per game; a step writes to every worker before reading any reply.
 - `python/stk/worker.py`: starts a race on the given track and seed, steps through the countdown, steps with the action, squashes the view, and replies with reward, flags and image.
 - `configs/stk.toml` (untrained play) and `configs/stage-a-stk.toml` (evolution), with an `[stk]` section: training tracks, held-out tracks, step size, render size, mirror.
-- `flyplay watch` records game 0 to video with the fly's eye and steering beside it, as it does for Doom. The video can be rendered larger than the fly's view.
+- `flyplay watch` records game 0 with the fly's eye and steering beside it, as it does for Doom, and the video is rendered sharp by replay (below).
+
+### Demo video: replay at high detail
+
+The fly drives at low detail (128 × 96), which looks poor on screen. Rendering its own game at high detail would change what it sees, so the film comes from a replay instead:
+
+- **Record:** for every filmed episode, the worker saves the track, the seed and each decision's action (a few KB), plus the fly's 32 × 32 eye images and its readouts.
+- **Replay:** `python/stk/replay.py` starts the same race in its own process at 1920 × 1080 with `GraphicsConfig.hd()` and feeds it the same actions, writing frames to video. For smooth motion it steps each decision in thirds, holding the action, for 30 frames per second.
+- **Checked 2026-12-10:** 600 decisions of wandering steering on `lighthouse`, run at low detail and replayed at 1280 × 720 high detail: the kart's position matched at every step (largest difference 0.0 m, final distance 167.66 m in both). Replaying in thirds of a decision (0.033 s steps) matched exactly too. So physics doesn't depend on the graphics setting, or on splitting a decision into equal steps (only thirds were tested). The replay still compares positions every step and stops if they drift.
+- **On screen:** the sharp replay, with the fly's actual eye image and its steering (and later brake) readouts in a corner, so the film shows exactly the run that was scored and what the fly saw.
 
 ## Experiments
 
@@ -162,7 +171,7 @@ Don't start a step until the gate before it passes.
     - *Gate: the braking fly beats always-accelerate and random brake on fresh episodes, brakes more before sharp curves than on straights, and loses that when its stop neurons are removed.*
 6. **Stage B.** Dopamine learning; frozen vs learning; mushroom body removed.
     - *Gate: with learning on, the fly improves within a session; frozen and MB-removed brains don't.*
-7. **Grand Prix and film.** CPU opponents, items as a later option; drift from a third readout if needed; video of the real wiring and a control from the same seeds.
+7. **Grand Prix and film.** CPU opponents, items as a later option; drift from a third readout if needed; video of the real wiring and a control from the same seeds, replayed at high detail.
     - *Gate: a scored table for every condition and one video per condition.*
 8. **Lesions and write-up.** Central complex, mushroom body and stop neurons removed; 5 seeds per condition; the held-out track table.
 

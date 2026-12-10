@@ -1,5 +1,8 @@
 //! `flyplay`: build graphs, check the simulator, and play Snake.
 
+mod config;
+mod play;
+
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -63,6 +66,31 @@ enum Cmd {
         #[arg(long, default_value_t = 20)]
         steps: usize,
     },
+    /// Play one game tick by tick and check activity is stable and reaches the steering neurons.
+    Probe {
+        #[arg(long, default_value = "configs/real.toml")]
+        config: PathBuf,
+        /// Use this graph instead of the config's (e.g. a control graph).
+        #[arg(long)]
+        graph: Option<PathBuf>,
+        #[arg(long, default_value_t = 30)]
+        ticks: u32,
+    },
+    /// Play many games and report the score.
+    Play {
+        #[arg(long, default_value = "configs/real.toml")]
+        config: PathBuf,
+        #[arg(long)]
+        graph: Option<PathBuf>,
+        /// Play random actions instead of using the brain (baseline).
+        #[arg(long)]
+        random: bool,
+        #[arg(long, default_value_t = 64)]
+        games: usize,
+        /// Play the held-out layouts K-O instead of the config's.
+        #[arg(long)]
+        held_out: bool,
+    },
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -97,6 +125,10 @@ fn main() -> Result<()> {
             println!("{}\nwrote {} in {:.1}s", ctl.summary(), out.display(), t.elapsed().as_secs_f32());
         }
         Cmd::Stats { graph, batch, steps } => stats(&graph, &batch, steps)?,
+        Cmd::Probe { config, graph, ticks } => play::probe(&config::load(&config)?, graph.as_deref(), ticks)?,
+        Cmd::Play { config, graph, random, games, held_out } => {
+            play::play(&config::load(&config)?, graph.as_deref(), random, games, held_out)?
+        }
     }
     Ok(())
 }

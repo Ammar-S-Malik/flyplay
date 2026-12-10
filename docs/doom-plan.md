@@ -16,8 +16,9 @@ Doom (through ViZDoom) becomes FlyPlay's main game. Snake stays as the fast test
 | `brain` | Built | Unchanged; a third readout group is added for attack |
 | `vision` | Built | Unchanged; Doom frames are shrunk to the same 32 × 32 image first |
 | `snake` | Built | Test environment and regression check |
-| `train` | Built, with an `Env` trait; Snake implements it | Doom implements the same trait |
-| `cli` | Built | Gains Doom options in the configs |
+| `train` | Built, with an `Env` trait | Rollouts run on Snake or Doom unchanged |
+| `doom` | Built | `DoomEnv`: ViZDoom games in Python worker processes, driven over pipes |
+| `cli` | Built | `play` and `probe` run Doom when the config has a `[doom]` section (`configs/doom.toml`) |
 
 ## Step 1: an environment trait (done)
 
@@ -48,14 +49,15 @@ Full Doom levels are out of scope: they need maps, keys and memory that a fly br
 
 **Splits and seeds.** Every episode uses a fixed seed so runs can be replayed. Scenario 3 is never used for training.
 
-## Rust and Python bridge
+## Rust and Python bridge (done)
 
-ViZDoom is C++ with an official Python API, so the brain goes to Python instead of the game coming to Rust.
+ViZDoom is C++ with an official Python API. Rust stays in charge and the game runs in Python worker processes, so evolution, the controls, the probe and decoding all use the same `Env` trait as Snake, with no PyO3 build step.
 
-- A new crate, `py`, wraps `brain`, `vision` and `train` with PyO3 and is built with maturin into a Python module.
-- `python/doom/` holds a small driver that runs ViZDoom, hands each batch of frames to the Rust module in one call, and sends the chosen actions back.
-- Evolution runs many ViZDoom processes in parallel, one per CPU core; the Rust side still batches the brains that share a weight matrix.
-- Binding ViZDoom's C++ directly from Rust is possible later if Python becomes the bottleneck.
+- `crates/doom` holds `DoomEnv`. It starts one `python/doom/worker.py` process per game and swaps small binary messages over stdin and stdout: one byte per turn out, and per game a reward, a flag byte and the 32 × 32 grey image back. A step writes to every worker before reading any reply, so the games advance in parallel.
+- One process per game: several ViZDoom games in one process slow each other down about 100-fold.
+- Workers ask Windows for 1 ms timer resolution. Without it, a decision that follows a pause (while the brain thinks) cost about 20 ms instead of 0.3 ms; with it, about 4–6 ms.
+- The worker shrinks the whole frame to 32 × 32 (squash, not crop: see [notes/2026-12-09-doom-vision.md](notes/2026-12-09-doom-vision.md)) and reports a health increase as a medkit picked up.
+- PyO3 or binding ViZDoom's C++ directly stay possible if the pipes ever become the bottleneck; they are not now.
 - CI keeps running only the Rust tests; Doom runs stay local.
 
 ## Speed
@@ -75,9 +77,8 @@ Weeks assume part-time work. Don't start a phase until the gate before it passes
 1. **Done: Connectome, simulator, Snake, vision, readout.** Built and tested.
 2. **Done in part: real connectome probe.** FlyWire 783 is imported (139,255 neurons, 3,732,460 edges). Activity is stable under constant input, and food side reaches DNa01/DNa02 with the right sign, but only for a few ticks before an image-independent state takes over. A change-based readout lets the snake turn both ways; it does not yet seek food. See [notes/2026-12-09-steering-diagnosis.md](notes/2026-12-09-steering-diagnosis.md).
     - *Gate: activity stays stable and reaches the steering neurons. Stable: yes. Reaches: yes, briefly, and only the change in activity is usable.*
-3. **Weeks 1–2: Evolution strategies on Snake.** The environment trait is done; fast iteration on the trainer.
-    - *Gate: beats the random-action baseline on Snake.*
-4. **Weeks 3–4: Doom bridge.** `py` crate, ViZDoom driver, parallel workers, health gathering running end to end.
+3. **Dropped: evolution strategies on Snake.** After the pivot to Doom, evolution is built directly on health gathering (milestone 5). The environment trait is done, and Snake stays as a regression check.
+4. **Done: Doom bridge.** `doom` crate, ViZDoom worker, one process per game, health gathering running end to end through `flyplay play --config configs/doom.toml`. Random moves pick up 1.09 ± 0.39 medkits per episode over 32 episodes; the untrained fly 0.47 ± 0.20, always walking straight.
 5. **Weeks 5–7: Stage A on health gathering.** Evolution strategies, plasticity off.
     - *Gate: picks up more medkits than random actions.*
 6. **Weeks 8–9: Stage B dopamine learning.** Three-factor rule on Kenyon cell → MBON synapses; frozen vs learning.

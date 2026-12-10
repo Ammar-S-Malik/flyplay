@@ -76,10 +76,11 @@ Weeks assume part-time work. Don't start a phase until the gate before it passes
     - *Gate: a pillar held still on one side drives DNa01/02 on that side, as in step 3 of [notes/2026-12-09-steering-diagnosis.md](notes/2026-12-09-steering-diagnosis.md).*
 3. **Weeks 5–6: T1 closed loop, untrained.** Change-based proportional readout into continuous drive. Real graph, 10 control graphs, mirror test.
     - *Gate: the real graph beats random drive, and mirroring hurts it but not the controls: the Doom result reproduced in a body.*
+    - *Then: the fly in a Doom level, the headline demo, planned in [doom-level-plan.md](doom-level-plan.md).*
 4. **Weeks 7–8: Stage A on T1.** ES over gains plus `base` and `k`, the same budget for every control seed.
 5. **Weeks 9–11: T2 odor and Stage B.** Antennal ORNs as a second input; the three-factor rule on Kenyon cell → MBON synapses, rewarded on contact. Frozen vs learning, mushroom body removed.
 6. **Weeks 12–13: T3 looming and escape.** Escape descending neurons added to the readout.
-7. **Weeks 14+: controls, lesions, held-out T4, write-up.** Plus a side-by-side video: the Doom fly and the body fly, real wiring against a control.
+7. **Weeks 14+: controls, lesions, held-out T4, write-up.** Plus the Doom-level video ([doom-level-plan.md](doom-level-plan.md)): the body fly in a Freedoom level, real wiring against a control.
 
 **Stretch: the male CNS with its nerve cord.** The male CNS connectome (Janelia, Cambridge, MRC LMB and Google; v1.0, June 2026, CC-BY) adds the ventral nerve cord, so descending output could pass through real VNC wiring instead of the CPG stand-in. Recent work found the connectome alone did not walk and kept the hybrid controller for the legs, so leg control from the connectome stays a stretch goal, not a milestone. A male nervous system in a female body is a caveat to state.
 

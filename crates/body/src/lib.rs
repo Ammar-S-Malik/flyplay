@@ -37,6 +37,8 @@ pub struct BodyConfig {
     pub roaming: usize,
     /// Mirror the world left to right in the eyes: a control for steering by vision.
     pub mirror: bool,
+    /// A plain grey floor instead of FlyGym's chequers.
+    pub plain_floor: bool,
     /// Descending drive when walking straight, both sides.
     pub base: f32,
     /// How far a full-strength turn moves the two drives apart: left `base + k·s`, right
@@ -57,6 +59,7 @@ impl Default for BodyConfig {
             pillar_shade: 1.0,
             roaming: 0,
             mirror: false,
+            plain_floor: false,
             base: 1.0,
             k: 0.6,
         }
@@ -115,6 +118,7 @@ impl BodyEnv {
                 .args(["--pillar-shade", &cfg.pillar_shade.to_string()])
                 .args(["--roaming", &cfg.roaming.to_string()])
                 .args(cfg.mirror.then_some("--mirror"))
+                .args(cfg.plain_floor.then_some("--plain-floor"))
                 .args(cfg.pillars.iter().flat_map(|[x, y, r]| ["--pillar".to_string(), format!("{x},{y},{r}")]))
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())

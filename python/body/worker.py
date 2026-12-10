@@ -38,7 +38,7 @@ ROAM_FAR = 30.0  # a pillar left this far behind moves back near the fly
 TOUCH = ROAM_RADIUS + 0.5  # the thorax this close to a pillar's axis touches it
 
 
-def make_sim(vision: bool, timestep: float, pillars=(), shade: float = 1.0, roaming: int = 0, arena_xml=None):
+def make_sim(vision: bool, timestep: float, pillars=(), shade: float = 1.0, roaming: int = 0, arena_xml=None, plain_floor: bool = False):
     from flygym_gymnasium import Fly
     from flygym_gymnasium.arena import FlatTerrain
     from flygym_gymnasium.preprogrammed import all_leg_dofs
@@ -51,6 +51,10 @@ def make_sim(vision: bool, timestep: float, pillars=(), shade: float = 1.0, roam
     fly = Fly(enable_adhesion=True, draw_adhesion=False, enable_vision=vision, render_raw_vision=False,
               contact_sensor_placements=CONTACTS, actuated_joints=all_leg_dofs, floor_collisions=collide)
     arena = FlatTerrain()
+    if plain_floor:
+        # One grey instead of FlyGym's chequers, whose edges flow past the eyes as the fly walks.
+        for tex in arena.root_element.find_all("texture"):
+            tex.rgb2 = tex.rgb1 = (0.35, 0.35, 0.35)
     if arena_xml:
         # A section of a Doom map (`flyplay arena`): walls and a ceiling, added straight into the
         # arena's world (FlyGym pairs the legs with arena geoms by name, which attaching would change).
@@ -76,11 +80,11 @@ def make_sim(vision: bool, timestep: float, pillars=(), shade: float = 1.0, roam
 
 class Body:
     def __init__(self, vision: bool, chunk: int, exact: bool, decision_s: float, timestep: float = 1e-4, pillars=(), shade: float = 1.0,
-                 roaming: int = 0, mirror: bool = False, arena_xml=None):
+                 roaming: int = 0, mirror: bool = False, arena_xml=None, plain_floor: bool = False):
         import mujoco
 
         self.mujoco = mujoco
-        self.sim = make_sim(vision, timestep, pillars, shade, roaming, arena_xml)
+        self.sim = make_sim(vision, timestep, pillars, shade, roaming, arena_xml, plain_floor)
         self.mirror = mirror
         self.vision, self.exact = vision, exact
         self.chunk = 1 if exact else chunk
@@ -234,6 +238,7 @@ def main():
     p.add_argument("--pillar", action="append", default=[], metavar="X,Y,R",
                    help="a dark pillar at (X, Y) mm from the fly's start, radius R mm (repeatable)")
     p.add_argument("--pillar-shade", type=float, default=1.0, help="pillar brightness, 0 black to 1 white")
+    p.add_argument("--plain-floor", action="store_true", help="a plain grey floor instead of chequers")
     p.add_argument("--arena", help="an arena.xml from `flyplay arena`: a section of a Doom map")
     p.add_argument("--roaming", type=int, default=0, help="task T1: pillars placed by the episode seed, moved on touch")
     p.add_argument("--mirror", action="store_true", help="mirror the world left to right in the eyes")
@@ -242,7 +247,8 @@ def main():
     os.environ.setdefault("MUJOCO_GL", "egl" if sys.platform.startswith("linux") else "glfw")
     pillars = [tuple(float(v) for v in s.split(",")) for s in a.pillar]
     serve(Body(not a.no_vision, a.chunk, a.exact, a.decision, pillars=pillars, shade=a.pillar_shade,
-               roaming=a.roaming, mirror=a.mirror, arena_xml=a.arena))
+               roaming=a.roaming, mirror=a.mirror, arena_xml=a.arena,
+               plain_floor=a.plain_floor))
 
 
 if __name__ == "__main__":

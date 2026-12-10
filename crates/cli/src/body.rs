@@ -137,6 +137,9 @@ pub enum Policy {
     Straight,
 }
 
+/// Brain ticks on the first view before a T1 episode starts.
+const WARMUP_TICKS: usize = 30;
+
 /// Task T1 closed loop (body milestone 3): flies walk among bright pillars for
 /// `decisions` decisions; the score is pillars touched per episode.
 pub fn t1(cfg: &Config, graph: Option<&Path>, policy: Policy, episodes: usize, decisions: usize) -> Result<()> {
@@ -174,9 +177,22 @@ pub fn t1(cfg: &Config, graph: Option<&Path>, policy: Policy, episodes: usize, d
         let seeds: Vec<u64> = (0..batch as u64).map(|b| cfg.run.seed + (done as u64 + b) % episodes as u64).collect();
         env.reset_each(&seeds);
         let start: Vec<_> = (0..batch).map(|b| env.state(b)).collect();
-        if let Some((_, readout, brain, _)) = &mut parts {
+        if let Some((eye, readout, brain, params)) = &mut parts {
             brain.reset();
             readout.reset();
+            // Warm up on the first view while standing still: activity climbs from zero over
+            // about 15 ticks, unevenly left and right, and the change-based readout would read
+            // that climb as steering.
+            let bs = brain.batch();
+            for b in 0..batch {
+                eye.apply(env.eyes(b), &mut brain.ext, bs, b);
+            }
+            for _ in 0..WARMUP_TICKS {
+                brain.tick(params);
+                for b in 0..batch {
+                    readout.turn(brain, b);
+                }
+            }
         }
         let mut path = vec![0.0f64; batch];
         let mut steer = vec![0.0f64; batch];

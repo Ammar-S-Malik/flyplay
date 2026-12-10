@@ -13,7 +13,11 @@ lesion_types = []
 
 [brain]
 steps_per_tick = 10
-gain = 4.0
+# 1.5, not the 4.0 tuned for pixel Doom: at 4.0 any sustained input spreads until every
+# descending neuron is active within 10 ticks; at 1.5 responses stay specific and steady
+# (LC10a on one side moves DNa02 toward that side; LC4 and LPLC2 drive the giant fiber).
+# Above about 1.75 activity runs away again. See `flyplay drive-probe` and `target-probe`.
+gain = 1.5
 normalize_input = true
 
 [eye]
@@ -22,11 +26,13 @@ types = ["R7", "R8"]
 [readout]
 steering_types = ["DNa01", "DNa02"]
 ipsilateral = true
-# Change-based and proportional, as on Doom: steer on changes in the left-right
-# difference over a 5-decision running baseline, harder for a bigger change.
-baseline_ticks = 5.0
-threshold = 0.0001
-proportional = 0.0005
+# Level-based and proportional: steer on the left-right difference itself, offset by each
+# brain's difference at the end of the warm-up (at gain 1.5 the response to a target is
+# sustained, so a change-based readout would lose it). A full-size target on one side
+# moves the difference by about 0.003-0.006.
+baseline_ticks = 0.0
+threshold = 0.0002
+proportional = 0.002
 
 [body]
 # Seconds of fly time per decision.
@@ -53,3 +59,19 @@ types = ["LC10a", "LC10d"]
 amp = 0.3
 full_size = 10.0
 ahead = 3.0
+
+[obstacle]
+# A wall close ahead drives LPLC1, a looming cell type tied to collision avoidance, on both
+# sides. Untrained, at gain 1.5, it raises MDN (the moonwalker neurons) by about 0.0002-0.0003;
+# LC10a (the medkit input) doesn't raise MDN at all. Engineered input, like [target].
+types = ["LPLC1"]
+amp = 0.3
+near = 3.0
+full = 0.5
+
+[backing]
+# MDN rising above its warm-up level blends both drives toward walking backward.
+types = ["MDN"]
+threshold = 0.00005
+full = 0.0002
+drive = -0.5

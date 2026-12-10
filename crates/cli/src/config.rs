@@ -34,7 +34,63 @@ pub struct Config {
     /// cell types on its side, as Doodle Fly and similar demos do, instead of relying on the
     /// compound eye alone. An engineered input, not trained.
     pub target: Option<TargetConfig>,
+    /// An engineered obstacle input: a wall close ahead drives these cell types on both
+    /// sides, stronger the closer it is. Turns on the body's `wall_sense`.
+    pub obstacle: Option<ObstacleConfig>,
+    /// Backing up: when these cell types (MDN) rise above their level at the end of the
+    /// warm-up, both drives go negative and the fly walks backward.
+    pub backing: Option<BackingConfig>,
     pub run: RunConfig,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ObstacleConfig {
+    pub types: Vec<String>,
+    /// Input at full strength.
+    pub amp: f32,
+    /// The input starts when a wall is this close ahead, mm...
+    pub near: f32,
+    /// ...and is at full strength this close.
+    pub full: f32,
+}
+
+impl Default for ObstacleConfig {
+    fn default() -> Self {
+        ObstacleConfig { types: vec!["LC16".into()], amp: 0.3, near: 4.0, full: 0.5 }
+    }
+}
+
+impl ObstacleConfig {
+    /// Input to both sides for a wall `dist` mm ahead.
+    pub fn drive(&self, dist: f32) -> f32 {
+        self.amp * ((self.near - dist) / (self.near - self.full)).clamp(0.0, 1.0)
+    }
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct BackingConfig {
+    pub types: Vec<String>,
+    /// Rise in mean rate above the warm-up level at which backing starts...
+    pub threshold: f32,
+    /// ...and this much further rise gives full backing.
+    pub full: f32,
+    /// Both drives at full backing (FlyGym walks backward below 0; its minimum is −0.5).
+    pub drive: f32,
+}
+
+impl Default for BackingConfig {
+    fn default() -> Self {
+        BackingConfig { types: vec!["MDN".into()], threshold: 0.001, full: 0.005, drive: -0.5 }
+    }
+}
+
+impl BackingConfig {
+    /// How much to back up, 0 to 1, for a rise `rise` above the warm-up level.
+    pub fn amount(&self, rise: f32) -> f32 {
+        ((rise - self.threshold) / self.full).clamp(0.0, 1.0)
+    }
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -113,6 +169,27 @@ pub fn load(path: &Path) -> Result<Config> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn target_drives_the_side_it_is_on() {
+        let t = TargetConfig::default();
+        assert_eq!(t.drive(30.0, 0.0), [0.0, 0.0], "nothing in sight");
+        assert_eq!(t.drive(30.0, 10.0), [0.3, 0.0], "left, full size");
+        assert_eq!(t.drive(-30.0, 5.0), [0.0, 0.15], "right, half size");
+        assert_eq!(t.drive(1.0, 20.0), [0.15, 0.15], "ahead: both halves");
+    }
+
+    #[test]
+    fn obstacle_and_backing_ramp() {
+        let o = ObstacleConfig { near: 3.0, full: 1.0, amp: 0.4, ..Default::default() };
+        assert_eq!(o.drive(5.0), 0.0);
+        assert!((o.drive(2.0) - 0.2).abs() < 1e-6);
+        assert_eq!(o.drive(0.0), 0.4);
+        let k = BackingConfig { threshold: 0.001, full: 0.002, ..Default::default() };
+        assert_eq!(k.amount(0.0005), 0.0);
+        assert!((k.amount(0.002) - 0.5).abs() < 1e-6);
+        assert_eq!(k.amount(1.0), 1.0);
+    }
 
     #[test]
     fn shipped_configs_parse() {

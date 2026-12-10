@@ -12,10 +12,13 @@ Protocol (little-endian):
   start-up: b"FLYBODY1", u32 ommatidia per eye
   'R' u64 seed            start a new episode
   'S' f32 left f32 right  one decision with these drives
+  'V' u8 n, n x f32        values for the recording's brain panel (no reply)
   'Q'                     quit
 Each reply: f32 x mm, f32 y mm, f32 heading degrees, u8 flags (1 flipped),
 u8 pillars touched since the last reply, f32 target bearing degrees (+ to the left),
-f32 target angular radius degrees (0: no target in sight), then the ommatidia: eye (L, R) x ommatidium x channel (yellow, pale), u8 0-255.
+f32 target angular radius degrees (0: no target in sight), with --wall-sense f32 distance
+to the nearest wall ahead in mm (within 30 degrees of the heading; WALL_FAR if none), then
+the ommatidia: eye (L, R) x ommatidium x channel (yellow, pale), u8 0-255.
 """
 
 import argparse
@@ -38,6 +41,8 @@ ROAM_RADIUS = 1.5  # mm
 ROAM_FAR = 30.0  # a pillar left this far behind moves back near the fly
 MEDKIT_NEAR = 6.0  # mm: a medkit never appears closer than this to the fly
 MEDKIT_APART = 4.0  # mm between medkits
+WALL_FAR = 99.0  # mm: no wall ahead nearer than this
+HEAD_MM = 1.5  # mm from the thorax to the front of the head
 TARGET_FIELD = 170.0  # degrees either side of the heading the eyes cover
 TOUCH = ROAM_RADIUS + 0.5  # the thorax this close to a pillar's axis touches it
 
@@ -94,12 +99,13 @@ def make_sim(vision: bool, timestep: float, pillars=(), shade: float = 1.0, roam
 class Body:
     def __init__(self, vision: bool, chunk: int, exact: bool, decision_s: float, timestep: float = 1e-4, pillars=(), shade: float = 1.0,
                  roaming: int = 0, mirror: bool = False, arena_xml=None, plain_floor: bool = False,
-                 record=None, label: str = ""):
+                 record=None, label: str = "", wall_sense: bool = False, panel=()):
         import mujoco
 
         self.mujoco = mujoco
         self.sim = make_sim(vision, timestep, pillars, shade, roaming, arena_xml, plain_floor, follow=bool(record))
         self.record, self.label, self.frames, self.last_eyes = record, label, [], None
+        self.panel_names, self.panel_now, self.panel_history = list(panel), [], []
         self.mirror = mirror
         self.vision, self.exact = vision, exact
         self.chunk = 1 if exact else chunk
@@ -111,6 +117,7 @@ class Body:
         self.adh_ids = np.array(phys.bind(fly.adhesion_actuators).element_id)
         self.thorax = phys.bind(fly.thorax).element_id
         self.n_omm = fly.retina.num_ommatidia_per_eye if vision else 0
+        self.wall_sense, self.wall_ids, self.wall_segments = wall_sense, set(), None
         if arena_xml:
             walls = {i for i in range(self.m.ngeom)
                      if (mujoco.mj_id2name(self.m, mujoco.mjtObj.mjOBJ_GEOM, i) or "").startswith(("wall", "ceiling"))}
@@ -122,6 +129,7 @@ class Body:
             body_ids = {mujoco.mj_name2id(self.m, mujoco.mjtObj.mjOBJ_GEOM, f"{fly.name}/{g}") for g in BODY_GEOMS}
             fly_side = np.where(np.isin(self.m.pair_geom1, list(walls)), self.m.pair_geom2, self.m.pair_geom1)
             self.m.pair_margin[on_wall & ~np.isin(fly_side, list(body_ids))] = -1e3
+            self.wall_ids = walls
         self.targets = [mujoco.mj_name2id(self.m, mujoco.mjtObj.mjOBJ_GEOM, f"pillar{i}") for i in range(len(pillars))]
         self.roam = [mujoco.mj_name2id(self.m, mujoco.mjtObj.mjOBJ_GEOM, f"roam{i}") for i in range(roaming)]
         assert all(g >= 0 for g in self.roam), "roaming pillars not found in the model"
@@ -145,6 +153,7 @@ class Body:
             self.place(g, 5.0, 30.0)
         self.mujoco.mj_kinematics(self.m, self.d)
         self.frames = []  # a recording keeps only the last episode
+        self.panel_history = []
 
     def place(self, g, near, far):
         """Put pillar geom `g` at a random spot `near` to `far` mm from the fly."""
@@ -235,6 +244,40 @@ class Body:
             best = (-best[0], best[1])
         return best
 
+    def wall_ahead(self, x, y, heading):
+        """Distance in mm from the front of the head to the nearest wall within 30 degrees of
+        the heading, from five rays; WALL_FAR if none is nearer. Walls are thin boxes, so this
+        is done in 2D against each wall's centre line, less its half-thickness."""
+        if not self.wall_ids:
+            return WALL_FAR
+        if self.wall_segments is None:
+            segs = []
+            for g in self.wall_ids:
+                if not (self.mujoco.mj_id2name(self.m, self.mujoco.mjtObj.mjOBJ_GEOM, g) or "").startswith("wall"):
+                    continue
+                c = self.d.geom_xpos[g, :2]
+                axis = self.d.geom_xmat[g].reshape(3, 3)[:2, 0]
+                half, thick = self.m.geom_size[g, 0], self.m.geom_size[g, 1]
+                segs.append((c - half * axis, c + half * axis, thick))
+            self.wall_segments = segs
+        best = WALL_FAR
+        head = np.array([x, y]) + HEAD_MM * np.array([np.cos(np.radians(heading)), np.sin(np.radians(heading))])
+        for da in (-30.0, -15.0, 0.0, 15.0, 30.0):
+            a = np.radians(heading + da)
+            u = np.array([np.cos(a), np.sin(a)])
+            for p0, p1, thick in self.wall_segments:
+                # Solve head + t*u = p0 + s*(p1 - p0) for t >= 0, s in [0, 1].
+                v = p1 - p0
+                den = u[0] * v[1] - u[1] * v[0]
+                if abs(den) < 1e-9:
+                    continue
+                w = p0 - head
+                t = (w[0] * v[1] - w[1] * v[0]) / den
+                sv = (w[0] * u[1] - w[1] * u[0]) / den
+                if t >= 0 and 0 <= sv <= 1:
+                    best = min(best, max(0.0, float(t) - thick))
+        return best
+
     def observe(self):
         d = self.d
         x, y, _ = d.xpos[self.thorax]
@@ -246,7 +289,8 @@ class Body:
             self.frames.append(self.frame(eyes, len(self.frames) * self.steps * self.sim.timestep))
         touches, self.touches = min(self.touches, 255), 0
         bearing, size = self.target(float(x), float(y), float(heading))
-        return float(x), float(y), float(heading), flags, touches, bearing, size, eyes
+        wall = self.wall_ahead(float(x), float(y), float(heading)) if self.wall_sense else None
+        return float(x), float(y), float(heading), flags, touches, bearing, size, wall, eyes
 
     def frame(self, eyes, t):
         """One video frame: the follow camera, with what each eye sees inset at the top."""
@@ -265,11 +309,37 @@ class Body:
             img[10:186, 750:950] = views[1]
             for x, name in ((10, "left eye"), (750, "right eye")):
                 cv2.putText(img, name, (x, 206), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 1, cv2.LINE_AA)
+        if self.panel_names and self.panel_now:
+            self.draw_panel(img)
         lines = [self.label, f"{t:4.1f} s   pillars touched {self.total}"]
         for i, text in enumerate(l for l in lines if l):
             for colour, width in (((0, 0, 0), 5), ((255, 255, 255), 2)):  # outlined, readable on any background
                 cv2.putText(img, text, (230, 40 + 32 * i), cv2.FONT_HERSHEY_SIMPLEX, 0.8, colour, width, cv2.LINE_AA)
         return img
+
+    def draw_panel(self, img):
+        """Brain activity under the chase camera: one trace per value over the last 8 s, each
+        scaled to the largest value it has reached this episode."""
+        import cv2
+
+        self.panel_history.append(list(self.panel_now))
+        hist = np.array(self.panel_history[-160:], dtype=np.float32)
+        top, height, left, width = 520, 190, 10, 940
+        shade = img[top:top + height, left:left + width].astype(np.float32)
+        img[top:top + height, left:left + width] = (shade * 0.35).astype(np.uint8)
+        colours = [(80, 200, 255), (255, 160, 60), (120, 255, 120), (255, 90, 90), (230, 230, 80), (200, 120, 255)]
+        rows = len(self.panel_names)
+        row_h = height / rows
+        for i, name in enumerate(self.panel_names):
+            series = hist[:, i] if hist.shape[1] > i else np.zeros(len(hist))
+            peak = max(float(np.abs(np.array(self.panel_history)[:, i]).max()), 1e-9)
+            y0 = top + (i + 1) * row_h - 4
+            pts = [(left + 150 + int(k * (width - 160) / 159), int(y0 - (row_h - 10) * max(0.0, v) / peak))
+                   for k, v in enumerate(series)]
+            c = colours[i % len(colours)]
+            if len(pts) > 1:
+                cv2.polylines(img, [np.array(pts, np.int32)], False, c, 2, cv2.LINE_AA)
+            cv2.putText(img, name, (left + 6, int(y0 - row_h / 2 + 6)), cv2.FONT_HERSHEY_SIMPLEX, 0.55, c, 1, cv2.LINE_AA)
 
     def save(self):
         if self.record and self.frames:
@@ -322,10 +392,17 @@ def serve(body: Body):
         elif cmd == b"S":
             left, right = struct.unpack("<ff", read_exact(inp, 8))
             obs = body.decide(left, right)
+        elif cmd == b"V":
+            (n,) = struct.unpack("<B", read_exact(inp, 1))
+            body.panel_now = list(struct.unpack(f"<{n}f", read_exact(inp, 4 * n)))
+            continue
         else:
             raise ValueError(f"unknown command {cmd!r}")
-        x, y, h, flags, touches, bearing, size, eyes = obs
-        out.write(struct.pack("<fffBBff", x, y, h, flags, touches, bearing, size) + eyes.tobytes())
+        x, y, h, flags, touches, bearing, size, wall, eyes = obs
+        head = struct.pack("<fffBBff", x, y, h, flags, touches, bearing, size)
+        if wall is not None:
+            head += struct.pack("<f", wall)
+        out.write(head + eyes.tobytes())
         out.flush()
 
 
@@ -343,13 +420,16 @@ def main():
     p.add_argument("--mirror", action="store_true", help="mirror the world left to right in the eyes")
     p.add_argument("--record", help="write the last episode as a video (mp4) from a camera following the fly")
     p.add_argument("--label", default="", help="a caption for the recording")
+    p.add_argument("--wall-sense", action="store_true", help="also report the distance to the nearest wall ahead")
+    p.add_argument("--panel", default="", help="comma-separated names of the brain panel's traces (with --record)")
     p.add_argument("--decision", type=float, default=0.05, help="seconds of fly time per decision")
     a = p.parse_args()
     os.environ.setdefault("MUJOCO_GL", "egl" if sys.platform.startswith("linux") else "glfw")
     pillars = [tuple(float(v) for v in s.split(",")) for s in a.pillar]
     serve(Body(not a.no_vision, a.chunk, a.exact, a.decision, pillars=pillars, shade=a.pillar_shade,
                roaming=a.roaming, mirror=a.mirror, arena_xml=a.arena,
-               plain_floor=a.plain_floor, record=a.record, label=a.label))
+               plain_floor=a.plain_floor, record=a.record, label=a.label,
+               wall_sense=a.wall_sense, panel=[n for n in a.panel.split(",") if n]))
 
 
 if __name__ == "__main__":

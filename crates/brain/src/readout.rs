@@ -81,6 +81,12 @@ impl Readout {
         self.difference(brain, b) - self.baseline.get(b).copied().unwrap_or(0.0)
     }
 
+    /// For a level-based readout (`baseline_ticks` 0): take each brain's current left−right
+    /// difference as its zero, so its resting imbalance doesn't steer. Call after a warm-up.
+    pub fn calibrate(&mut self, brain: &Brain) {
+        self.baseline = (0..brain.batch()).map(|b| self.difference(brain, b)).collect();
+    }
+
     /// Forget the running averages, e.g. when the brains are reset.
     pub fn reset(&mut self) {
         self.baseline.fill(0.0);
@@ -97,6 +103,9 @@ impl Readout {
             }
             d -= self.baseline[b];
             self.baseline[b] += (raw - self.baseline[b]) / self.cfg.baseline_ticks.max(1.0);
+        } else if let Some(&level) = self.baseline.get(b) {
+            // A level-based readout, offset by the level set in `calibrate`.
+            d -= level;
         }
         if !self.cfg.ipsilateral {
             d = -d;
@@ -174,6 +183,29 @@ mod tests {
 
         ro.reset();
         assert_eq!(ro.signal(&brain, 0), ro.difference(&brain, 0));
+    }
+
+    #[test]
+    fn calibrate_takes_the_resting_imbalance_as_zero() {
+        let c = synthetic(&SynthOptions { neurons: 4000, fan_in: 0, seed: 1 });
+        let mut ro = Readout::new(&c, ReadoutConfig::default()).unwrap();
+        let mut brain = Brain::new(&c, BrainConfig { tau: 1.0, ..Default::default() }, 1);
+        let p = Params::uniform(c.n_cell_types(), 1, &brain.cfg);
+        let drive = |brain: &mut Brain, ns: &[u32], v: f32| ns.iter().for_each(|&i| brain.ext[i as usize] = v);
+        // A resting left bias would steer left; calibrated, it doesn't.
+        drive(&mut brain, &ro.left, 0.3);
+        brain.step(&p);
+        assert_eq!(ro.turn(&brain, 0), -1);
+        ro.calibrate(&brain);
+        assert_eq!(ro.turn(&brain, 0), 0);
+        // More on the right than at rest turns right, and the level holds (no running baseline).
+        drive(&mut brain, &ro.right, 0.2);
+        brain.step(&p);
+        for _ in 0..10 {
+            assert_eq!(ro.turn(&brain, 0), 1);
+        }
+        ro.reset();
+        assert_eq!(ro.turn(&brain, 0), -1, "reset forgets the calibration");
     }
 
     #[test]

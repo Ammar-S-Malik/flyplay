@@ -42,11 +42,15 @@ pub struct BodyConfig {
     /// A room from a Doom map (`flyplay arena`): its arena.xml. With `roaming`, the pillars
     /// are medkits on the room's free floor (spots.txt beside it), respawning on touch.
     pub arena: Option<PathBuf>,
+    /// Report the distance to the nearest wall ahead in each state ([`BodyState::wall_ahead`]).
+    pub wall_sense: bool,
     /// Record the first fly's last episode as a video, from a camera following it, with
     /// both eyes' views inset.
     pub record: Option<PathBuf>,
     /// A caption for the recording.
     pub label: String,
+    /// Names of the recording's brain-panel traces; values come from [`BodyEnv::panel`].
+    pub panel: Vec<String>,
     /// Descending drive when walking straight, both sides.
     pub base: f32,
     /// How far a full-strength turn moves the two drives apart: left `base + k·s`, right
@@ -69,8 +73,10 @@ impl Default for BodyConfig {
             mirror: false,
             plain_floor: false,
             arena: None,
+            wall_sense: false,
             record: None,
             label: String::new(),
+            panel: vec![],
             base: 1.0,
             k: 0.6,
         }
@@ -97,6 +103,9 @@ pub struct BodyState {
     /// (+ to the left; flipped when mirrored) and angular radius in degrees (0: none in sight).
     pub target_bearing: f32,
     pub target_size: f32,
+    /// Distance in mm from the head to the nearest wall within 30 degrees of the heading
+    /// (99 if none nearer, or `wall_sense` is off).
+    pub wall_ahead: f32,
 }
 
 struct Worker {
@@ -139,11 +148,19 @@ impl BodyEnv {
                 .args(cfg.mirror.then_some("--mirror"))
                 .args(cfg.plain_floor.then_some("--plain-floor"))
                 .args(cfg.arena.iter().flat_map(|a| ["--arena".into(), a.as_os_str().to_owned()]))
+                .args(cfg.wall_sense.then_some("--wall-sense"))
                 .args(
                     record
                         .map(|r| {
                             ["--record".into(), r.as_os_str().to_owned(), "--label".into(), cfg.label.clone().into()]
                         })
+                        .into_iter()
+                        .flatten(),
+                )
+                .args(
+                    record
+                        .filter(|_| !cfg.panel.is_empty())
+                        .map(|_| ["--panel".to_string(), cfg.panel.join(",")])
                         .into_iter()
                         .flatten(),
                 )
@@ -229,6 +246,19 @@ impl BodyEnv {
         self.read_all();
     }
 
+    /// Values for fly `b`'s brain panel, drawn in its recording at the next step (one per
+    /// name in `panel`; ignored by flies that aren't recording).
+    pub fn panel(&mut self, b: usize, values: &[f32]) {
+        if self.cfg.panel.is_empty() || b != 0 || self.cfg.record.is_none() {
+            return;
+        }
+        let mut msg = vec![b'V', values.len() as u8];
+        for v in values {
+            msg.extend(v.to_le_bytes());
+        }
+        self.send(b, &msg);
+    }
+
     fn send(&mut self, k: usize, bytes: &[u8]) {
         let tx = &mut self.workers[k].tx;
         tx.write_all(bytes).and_then(|_| tx.flush()).expect("body worker stopped (its error is above)");
@@ -238,8 +268,9 @@ impl BodyEnv {
         let n = 2 * self.per_eye * CHANNELS;
         for k in 0..self.workers.len() {
             let rx = &mut self.workers[k].rx;
-            let mut head = [0u8; 22];
-            rx.read_exact(&mut head).expect("body worker stopped (its error is above)");
+            let mut head = [0u8; 26];
+            let head = &mut head[..if self.cfg.wall_sense { 26 } else { 22 }];
+            rx.read_exact(head).expect("body worker stopped (its error is above)");
             rx.read_exact(&mut self.eyes[k * n..(k + 1) * n]).expect("body worker stopped (its error is above)");
             let f = |i: usize| f32::from_le_bytes(head[i..i + 4].try_into().unwrap());
             let touched = head[13] as u32;
@@ -252,6 +283,7 @@ impl BodyEnv {
                 touched,
                 target_bearing: f(14),
                 target_size: f(18),
+                wall_ahead: if self.cfg.wall_sense { f(22) } else { 99.0 },
             };
         }
     }

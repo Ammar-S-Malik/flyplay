@@ -200,6 +200,33 @@ enum Cmd {
         #[arg(long, default_value_t = 20)]
         ticks: usize,
     },
+    /// Drive visual cell types on both sides (an obstacle or looming shape ahead) and read
+    /// chosen output types, such as MDN (backing up) and DNp01 (the giant fiber, escape).
+    DriveProbe {
+        #[arg(long, default_value = "configs/body.toml")]
+        config: PathBuf,
+        #[arg(long)]
+        graph: Option<PathBuf>,
+        #[arg(long, value_delimiter = ',', default_value = "LC16,LPLC1,LPLC2,LC4,LC6,LC10a,LC12,LC18")]
+        types: Vec<String>,
+        #[arg(long, value_delimiter = ',', default_value = "MDN,DNp01,DNa01,DNa02")]
+        read: Vec<String>,
+        #[arg(long, default_value_t = 0.3)]
+        amp: f32,
+        #[arg(long, default_value_t = 20)]
+        ticks: usize,
+    },
+    /// The cell types that feed a cell type most strongly: total signed synaptic weight onto
+    /// all its neurons, by presynaptic type.
+    Upstream {
+        #[arg(long, default_value = "data/flywire.bin")]
+        graph: PathBuf,
+        /// The cell type to look upstream of, such as MDN.
+        #[arg(long = "type")]
+        cell_type: String,
+        #[arg(long, default_value_t = 20)]
+        top: usize,
+    },
     /// List a WAD's maps, or summarise one: sectors, walls, things.
     Wad {
         #[arg(long, default_value = "data/freedoom2.wad")]
@@ -275,6 +302,10 @@ enum ControlKind {
 
 fn main() -> Result<()> {
     match Cli::parse().cmd {
+        Cmd::Upstream { graph, cell_type, top } => upstream(&graph, &cell_type, top)?,
+        Cmd::DriveProbe { config, graph, types, read, amp, ticks } => {
+            body::drive_probe(&config::load(&config)?, graph.as_deref(), &types, &read, amp, ticks)?
+        }
         Cmd::TargetProbe { config, graph, types, amp, ticks } => {
             body::target_probe(&config::load(&config)?, graph.as_deref(), &types, amp, ticks)?
         }
@@ -427,5 +458,27 @@ fn arena(file: &Path, map: &str, radius: f32, scale: f32, out: &Path) -> Result<
         s.spots.len(),
         out.join("arena.xml").display()
     );
+    Ok(())
+}
+
+fn upstream(graph: &Path, cell_type: &str, top: usize) -> Result<()> {
+    let c = flyplay_connectome::load(graph)?;
+    let targets = c.select(&[cell_type.to_string()], None);
+    anyhow::ensure!(!targets.is_empty(), "no neurons of type {cell_type}");
+    let mut by_type: std::collections::HashMap<u32, (f32, usize)> = std::collections::HashMap::new();
+    for &n in &targets {
+        let (pre, w) = c.csr.row(n as usize);
+        for (&p, &w) in pre.iter().zip(w) {
+            let e = by_type.entry(c.neurons.cell_type[p as usize]).or_default();
+            e.0 += w;
+            e.1 += 1;
+        }
+    }
+    let mut rows: Vec<_> = by_type.into_iter().collect();
+    rows.sort_by(|a, b| b.1 .0.abs().total_cmp(&a.1 .0.abs()));
+    println!("inputs to {} {cell_type} neurons, by presynaptic cell type (signed weight, connections):", targets.len());
+    for (t, (w, k)) in rows.into_iter().take(top) {
+        println!("  {:>14} {w:+10.1} {k:6}", c.cell_types[t as usize]);
+    }
     Ok(())
 }

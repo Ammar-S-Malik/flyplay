@@ -161,6 +161,10 @@ pub fn t1(
     } else if bc.roaming == 0 {
         bc.roaming = 8;
     }
+    bc.wall_sense |= cfg.obstacle.is_some();
+    if bc.record.is_some() && policy == Policy::Brain {
+        bc.panel = PANEL.iter().map(|s| s.to_string()).collect();
+    }
     let batch = cfg.run.batch.clamp(1, episodes);
     let mut env = BodyEnv::new(&bc, batch)?;
     let brain_parts = if policy == Policy::Brain {
@@ -170,11 +174,7 @@ pub fn t1(
         let mut brain = Brain::new(&c, cfg.brain.clone(), batch);
         brain.lesion(&c.select(&cfg.graph.lesion_types, None));
         let params = Params::uniform(c.n_cell_types(), batch, &cfg.brain);
-        // The engineered target input: neurons of the target types on each side.
-        let sides = cfg.target.as_ref().map(|t| {
-            use flyplay_connectome::Side;
-            (c.select(&t.types, Some(Side::Left)), c.select(&t.types, Some(Side::Right)))
-        });
+        let sides = Inputs::new(cfg, &c, batch);
         Some((eye, readout, brain, params, sides))
     } else {
         None
@@ -192,6 +192,7 @@ pub fn t1(
     let (mut closest, mut toward) = (vec![], vec![]);
     let mut signed: Vec<f64> = vec![];
     let mut survived: Vec<f64> = vec![];
+    let mut backed: Vec<f64> = vec![];
     let t0 = Instant::now();
     let mut done = 0;
     while done < episodes {
@@ -209,7 +210,7 @@ pub fn t1(
             let bs = brain.batch();
             for b in 0..batch {
                 eye.apply(env.eyes(b), &mut brain.ext, bs, b);
-                target_input(cfg, sides, &env.state(b), &mut brain.ext, bs, b);
+                sides.apply(cfg, &env.state(b), &mut brain.ext, bs, b);
             }
             for _ in 0..WARMUP_TICKS {
                 brain.tick(params);
@@ -217,12 +218,17 @@ pub fn t1(
                     readout.turn(brain, b);
                 }
             }
+            sides.settle(brain);
+            if cfg.readout.baseline_ticks <= 0.0 {
+                readout.calibrate(brain);
+            }
         }
         let mut path = vec![0.0f64; batch];
         let mut near = vec![f64::INFINITY; batch];
         // A fly on its back is out: its score stops there (it can't right itself).
         let mut out_at: Vec<Option<(usize, u32)>> = vec![None; batch];
         let mut steer = vec![0.0f64; batch];
+        let mut back = vec![0.0f32; batch];
         let mut last: Vec<_> = start.clone();
         for k in 0..decisions {
             let s: Vec<f32> = match &mut parts {
@@ -230,9 +236,17 @@ pub fn t1(
                     let bs = brain.batch();
                     for b in 0..batch {
                         eye.apply(env.eyes(b), &mut brain.ext, bs, b);
-                        target_input(cfg, sides, &env.state(b), &mut brain.ext, bs, b);
+                        sides.apply(cfg, &env.state(b), &mut brain.ext, bs, b);
                     }
                     brain.tick(params);
+                    for (b, v) in back.iter_mut().enumerate() {
+                        *v = sides.backing(cfg, brain, b);
+                    }
+                    let mean = |ns: &[u32]| {
+                        ns.iter().map(|&i| brain.rate(i as usize, 0)).sum::<f32>() / ns.len().max(1) as f32
+                    };
+                    let panel = [mean(&readout.left), mean(&readout.right), mean(&sides.mdn), mean(&sides.giant_fiber)];
+                    env.panel(0, &panel);
                     (0..batch)
                         .map(|b| {
                             signals.push(readout.signal(brain, b) as f64);
@@ -247,7 +261,15 @@ pub fn t1(
             let drives: Vec<[f32; 2]> = s
                 .iter()
                 .enumerate()
-                .map(|(b, &s)| if out_at[b].is_some() { [0.0, 0.0] } else { bc.drives(s) })
+                .map(|(b, &s)| {
+                    if out_at[b].is_some() {
+                        return [0.0, 0.0];
+                    }
+                    // Backing (MDN) blends both drives toward walking backward.
+                    let [l, r] = bc.drives(s);
+                    let to = cfg.backing.as_ref().map_or(0.0, |c| c.drive);
+                    [l + (to - l) * back[b], r + (to - r) * back[b]]
+                })
                 .collect();
             env.step(&drives);
             for b in 0..batch {
@@ -257,6 +279,7 @@ pub fn t1(
                 }
                 path[b] += ((e.x - last[b].x).powi(2) + (e.y - last[b].y).powi(2)).sqrt() as f64;
                 steer[b] += s[b].abs() as f64 / decisions as f64;
+                backed.push(back[b] as f64);
                 if let Some([px, py]) = approach {
                     near[b] = near[b].min(((e.x - px).powi(2) + (e.y - py).powi(2)).sqrt() as f64);
                 }
@@ -289,6 +312,11 @@ pub fn t1(
         decisions as f32 * bc.decision,
         t0.elapsed().as_secs_f32()
     );
+    if cfg.backing.is_some() && !backed.is_empty() {
+        let (bk, _) = mean_ci(&backed);
+        let on = backed.iter().filter(|&&v| v > 0.0).count() as f64 / backed.len() as f64;
+        println!("  backing (MDN): on in {:.1}% of decisions, mean amount {bk:.3}", 100.0 * on);
+    }
     let flips = survived.iter().filter(|&&t| t < decisions as f64 * bc.decision as f64 - 1e-6).count();
     if bc.arena.is_some() || flips > 0 {
         let (sv, svci) = mean_ci(&survived);
@@ -379,21 +407,134 @@ pub fn target_probe(cfg: &Config, graph: Option<&Path>, types: &[String], amp: f
     Ok(())
 }
 
-/// Set the engineered target input for brain `b` from its fly's state.
-fn target_input(
+/// The engineered inputs and the backing readout, by neuron.
+struct Inputs {
+    /// Target cell types on the left and right.
+    target: Option<(Vec<u32>, Vec<u32>)>,
+    /// Obstacle cell types, both sides.
+    obstacle: Vec<u32>,
+    /// Backing cell types (MDN), and their mean rate per brain at the end of the warm-up.
+    backing: Vec<u32>,
+    back_base: Vec<f32>,
+    /// For the recording's brain panel.
+    mdn: Vec<u32>,
+    giant_fiber: Vec<u32>,
+}
+
+/// The brain panel's traces, in the order `t1` sends them.
+const PANEL: [&str; 4] =
+    ["steer left (DNa01/02 L)", "steer right (DNa01/02 R)", "back up (MDN)", "escape (giant fiber)"];
+
+impl Inputs {
+    fn new(cfg: &Config, c: &flyplay_connectome::Connectome, batch: usize) -> Inputs {
+        use flyplay_connectome::Side;
+        Inputs {
+            target: cfg
+                .target
+                .as_ref()
+                .map(|t| (c.select(&t.types, Some(Side::Left)), c.select(&t.types, Some(Side::Right)))),
+            obstacle: cfg.obstacle.as_ref().map_or(vec![], |o| c.select(&o.types, None)),
+            backing: cfg.backing.as_ref().map_or(vec![], |k| c.select(&k.types, None)),
+            back_base: vec![0.0; batch],
+            mdn: c.select(&["MDN".to_string()], None),
+            giant_fiber: c.select(&["DNp01".to_string()], None),
+        }
+    }
+
+    /// Set brain `b`'s engineered inputs from its fly's state.
+    fn apply(&self, cfg: &Config, state: &flyplay_body::BodyState, ext: &mut [f32], batch: usize, b: usize) {
+        if let (Some(t), Some((left, right))) = (&cfg.target, &self.target) {
+            let [dl, dr] = t.drive(state.target_bearing, state.target_size);
+            for &n in left {
+                ext[n as usize * batch + b] = dl;
+            }
+            for &n in right {
+                ext[n as usize * batch + b] = dr;
+            }
+        }
+        if let Some(o) = &cfg.obstacle {
+            let d = o.drive(state.wall_ahead);
+            for &n in &self.obstacle {
+                ext[n as usize * batch + b] = d;
+            }
+        }
+    }
+
+    fn mean(&self, brain: &Brain, b: usize) -> f32 {
+        self.backing.iter().map(|&i| brain.rate(i as usize, b)).sum::<f32>() / self.backing.len().max(1) as f32
+    }
+
+    /// Record each brain's backing level at the end of the warm-up.
+    fn settle(&mut self, brain: &Brain) {
+        for b in 0..self.back_base.len() {
+            self.back_base[b] = self.mean(brain, b);
+        }
+    }
+
+    /// How much brain `b` backs up now, 0 to 1.
+    fn backing(&self, cfg: &Config, brain: &Brain, b: usize) -> f32 {
+        match &cfg.backing {
+            Some(k) if !self.backing.is_empty() => k.amount(self.mean(brain, b) - self.back_base[b]),
+            _ => 0.0,
+        }
+    }
+}
+
+/// For backing up and escape: drive each of `types` on both sides (an obstacle or looming
+/// shape ahead) and read the mean rate of each of `read` (such as MDN for backing up and
+/// DNp01, the giant fiber, for escape), relative to the same brain with no drive.
+pub fn drive_probe(
     cfg: &Config,
-    sides: &Option<(Vec<u32>, Vec<u32>)>,
-    state: &flyplay_body::BodyState,
-    ext: &mut [f32],
-    batch: usize,
-    b: usize,
-) {
-    let (Some(t), Some((left, right))) = (&cfg.target, sides) else { return };
-    let [dl, dr] = t.drive(state.target_bearing, state.target_size);
-    for &n in left {
-        ext[n as usize * batch + b] = dl;
+    graph: Option<&Path>,
+    types: &[String],
+    read: &[String],
+    amp: f32,
+    ticks: usize,
+) -> Result<()> {
+    let c = flyplay_connectome::load(graph.unwrap_or(&cfg.graph.path))?;
+    let params = Params::uniform(c.n_cell_types(), 2, &cfg.brain);
+    let readers: Vec<(String, Vec<u32>)> =
+        read.iter().map(|r| (r.clone(), c.select(std::slice::from_ref(r), None))).collect();
+    for (r, ns) in &readers {
+        if ns.is_empty() {
+            println!("(no neurons of type {r})");
+        }
     }
-    for &n in right {
-        ext[n as usize * batch + b] = dr;
+    println!(
+        "mean rate of each read type after driving one type on both sides at {amp}, minus its rate \
+         with no drive; in brackets, as a multiple of the no-drive rate"
+    );
+    println!("{:>8} {:>5}  {:>8}  tick 2 / 5 / 10 / 20", "driven", "cells", "read");
+    for t in types {
+        let driven = c.select(std::slice::from_ref(t), None);
+        if driven.is_empty() {
+            println!("{t:>8}: no neurons of this type");
+            continue;
+        }
+        // Batch member 0: no drive; 1: driven.
+        let mut brain = Brain::new(&c, cfg.brain.clone(), 2);
+        for _ in 0..WARMUP_TICKS {
+            brain.tick(&params);
+        }
+        for &n in &driven {
+            brain.ext[n as usize * 2 + 1] = amp;
+        }
+        let mean = |brain: &Brain, ns: &[u32], b: usize| {
+            ns.iter().map(|&i| brain.rate(i as usize, b)).sum::<f32>() / ns.len() as f32
+        };
+        let mut cells: Vec<Vec<String>> = vec![vec![]; readers.len()];
+        for k in 1..=ticks {
+            brain.tick(&params);
+            if [2, 5, 10, 20].contains(&k) {
+                for (j, (_, ns)) in readers.iter().enumerate().filter(|(_, (_, ns))| !ns.is_empty()) {
+                    let (off, on) = (mean(&brain, ns, 0), mean(&brain, ns, 1));
+                    cells[j].push(format!("{:+.5} ({:.2}x)", on - off, on / off.max(1e-9)));
+                }
+            }
+        }
+        for (j, (r, ns)) in readers.iter().enumerate().filter(|(_, (_, ns))| !ns.is_empty()) {
+            println!("{t:>8} {:>5}  {r:>8} ({:>2})  {}", driven.len(), ns.len(), cells[j].join("  "));
+        }
     }
+    Ok(())
 }

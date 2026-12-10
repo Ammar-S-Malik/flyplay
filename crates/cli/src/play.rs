@@ -39,7 +39,7 @@ pub fn probe(cfg: &Config, graph: Option<&Path>, ticks: u32) -> Result<()> {
     let mut agent = build_agent(cfg, 1, graph)?;
     println!(
         "{:>5} {:>9} {:>7} {:>9} {:>11} {:>11}  action",
-        "tick", "mean", "active", "saturated", "steer mean", "steer L-R"
+        "tick", "mean", "active", "saturated", "steer mean", "steer signal"
     );
     let mut probes = Vec::new();
     let turn_threshold = agent.readout.cfg.threshold;
@@ -51,14 +51,14 @@ pub fn probe(cfg: &Config, graph: Option<&Path>, ticks: u32) -> Result<()> {
             p.activity.active,
             p.activity.saturated,
             p.steering_mean,
-            p.steering_diff,
+            p.steering_signal,
             p.action
         );
         probes.push(*p);
     });
     let Some(last) = probes.last() else { return Ok(()) };
     let reached = probes.iter().map(|p| p.steering_mean).fold(0.0f32, f32::max);
-    let max_diff = probes.iter().map(|p| p.steering_diff.abs()).fold(0.0f32, f32::max);
+    let max_diff = probes.iter().map(|p| p.steering_signal.abs()).fold(0.0f32, f32::max);
     println!("\ngames during probe: {}", summarize(&eps));
     println!(
         "last tick: {:.2}% active, {:.2}% saturated, mean rate {:.5}",
@@ -72,7 +72,7 @@ pub fn probe(cfg: &Config, graph: Option<&Path>, ticks: u32) -> Result<()> {
     }
     println!("reaches steering neurons: {}  (peak mean rate {reached:.6})", if reached > 1e-4 { "yes" } else { "NO" });
     println!(
-        "steering strong enough to turn: {}  (peak |L-R| {max_diff:.6}, turn threshold {turn_threshold})",
+        "steering strong enough to turn: {}  (peak |signal| {max_diff:.6}, turn threshold {turn_threshold})",
         if max_diff > turn_threshold { "yes" } else { "NO" }
     );
     Ok(())

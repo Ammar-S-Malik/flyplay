@@ -28,6 +28,9 @@ pub struct EpisodeStats {
     pub ticks: u32,
     pub reward: f32,
     pub died: bool,
+    /// Left and right turns taken; the rest of `ticks` went straight.
+    pub left_turns: u32,
+    pub right_turns: u32,
 }
 
 /// What brain 0 was doing on one tick, for checking activity and the readout.
@@ -39,6 +42,8 @@ pub struct TickProbe {
     pub steering_mean: f32,
     /// Left minus right steering rate.
     pub steering_diff: f32,
+    /// The value the turn decision used (the difference minus its running baseline, if any).
+    pub steering_signal: f32,
     pub action: Action,
 }
 
@@ -88,10 +93,11 @@ fn run(
     let bs = agent.brain.batch();
     let mut games = Batch::new(cfg, bs, layouts, seed);
     agent.brain.reset();
+    agent.readout.reset();
     let mut img = vec![0.0; agent.view.pixels()];
     let mut actions = vec![Action::Straight; bs];
     let mut results: Vec<StepResult> = Vec::with_capacity(bs);
-    let mut died = vec![false; bs];
+    let mut track = vec![Track::default(); bs];
     let mut finished: Vec<EpisodeStats> = Vec::new();
     let mut next_seed = seed.wrapping_add(bs as u64);
 
@@ -108,6 +114,7 @@ fn run(
             agent.retina.apply(&img, &mut agent.brain.ext, bs, b);
         }
         agent.brain.tick(&agent.params);
+        let signal0 = agent.readout.signal(&agent.brain, 0);
         for (b, a) in actions.iter_mut().enumerate() {
             *a = turn_to_action(agent.readout.turn(&agent.brain, b));
         }
@@ -118,28 +125,26 @@ fn run(
             steering_mean: steering.iter().map(|&i| agent.brain.rate(i as usize, 0)).sum::<f32>()
                 / steering.len() as f32,
             steering_diff: agent.readout.difference(&agent.brain, 0),
+            steering_signal: signal0,
             action: actions[0],
         });
-        games.step(&actions, &mut results);
-        for (d, r) in died.iter_mut().zip(&results) {
-            *d |= r.died;
-        }
+        step_and_track(&mut games, &actions, &mut results, &mut track);
         if restart {
-            for (b, d) in died.iter_mut().enumerate() {
+            for (b, t) in track.iter_mut().enumerate() {
                 if games.games[b].done {
-                    finished.push(episode(&games.games[b], *d));
+                    finished.push(episode(&games.games[b], t));
                     games.reset(b, next_seed);
                     next_seed = next_seed.wrapping_add(1);
-                    *d = false;
+                    *t = Track::default();
                 }
             }
         }
     }
     if restart {
-        finished.extend(games.games.iter().zip(&died).filter(|(g, _)| g.ticks > 0).map(|(g, &d)| episode(g, d)));
+        finished.extend(games.games.iter().zip(&track).filter(|(g, _)| g.ticks > 0).map(|(g, t)| episode(g, t)));
         return finished;
     }
-    collect(&games, &died)
+    collect(&games, &track)
 }
 
 /// Baseline: the same games played with uniformly random actions.
@@ -147,27 +152,54 @@ pub fn play_random(cfg: &GameConfig, layouts: &[u32], n: usize, seed: u64, max_t
     let mut games = Batch::new(cfg, n, layouts, seed);
     let mut rng = ChaCha8Rng::seed_from_u64(seed ^ 0xA11CE);
     let mut results = Vec::with_capacity(n);
-    let mut died = vec![false; n];
+    let mut track = vec![Track::default(); n];
     let mut actions = vec![Action::Straight; n];
     for _ in 0..max_ticks {
         if games.all_done() {
             break;
         }
         actions.iter_mut().for_each(|a| *a = Action::ALL[rng.random_range(0..3)]);
-        games.step(&actions, &mut results);
-        for (d, r) in died.iter_mut().zip(&results) {
-            *d |= r.died;
+        step_and_track(&mut games, &actions, &mut results, &mut track);
+    }
+    collect(&games, &track)
+}
+
+/// What happened in one game so far, beyond what the game itself records.
+#[derive(Clone, Copy, Debug, Default)]
+struct Track {
+    died: bool,
+    left: u32,
+    right: u32,
+}
+
+/// Step every game and record deaths and turns, counting only games that were still running.
+fn step_and_track(games: &mut Batch, actions: &[Action], results: &mut Vec<StepResult>, track: &mut [Track]) {
+    let live: Vec<bool> = games.games.iter().map(|g| !g.done).collect();
+    games.step(actions, results);
+    for (((t, r), a), live) in track.iter_mut().zip(results.iter()).zip(actions).zip(live) {
+        if live {
+            t.died |= r.died;
+            t.left += (*a == Action::Left) as u32;
+            t.right += (*a == Action::Right) as u32;
         }
     }
-    collect(&games, &died)
 }
 
-fn episode(g: &flyplay_snake::Game, died: bool) -> EpisodeStats {
-    EpisodeStats { layout: g.layout, food: g.food_eaten, length: g.len(), ticks: g.ticks, reward: g.total_reward, died }
+fn episode(g: &flyplay_snake::Game, t: &Track) -> EpisodeStats {
+    EpisodeStats {
+        layout: g.layout,
+        food: g.food_eaten,
+        length: g.len(),
+        ticks: g.ticks,
+        reward: g.total_reward,
+        died: t.died,
+        left_turns: t.left,
+        right_turns: t.right,
+    }
 }
 
-fn collect(games: &Batch, died: &[bool]) -> Vec<EpisodeStats> {
-    games.games.iter().zip(died).map(|(g, &d)| episode(g, d)).collect()
+fn collect(games: &Batch, track: &[Track]) -> Vec<EpisodeStats> {
+    games.games.iter().zip(track).map(|(g, t)| episode(g, t)).collect()
 }
 
 /// Has activity levelled off? Compares the mean rate at the end of the probe
@@ -210,10 +242,14 @@ pub fn summarize(eps: &[EpisodeStats]) -> String {
     let (ticks, ticks_ci) = f(|e| e.ticks as f64);
     let best = eps.iter().map(|e| e.length).max().unwrap_or(0);
     let deaths = eps.iter().filter(|e| e.died).count();
+    let all_ticks = eps.iter().map(|e| e.ticks).sum::<u32>().max(1) as f64;
+    let left = 100.0 * eps.iter().map(|e| e.left_turns).sum::<u32>() as f64 / all_ticks;
+    let right = 100.0 * eps.iter().map(|e| e.right_turns).sum::<u32>() as f64 / all_ticks;
     format!(
-        "games {}  food/game {food:.2} ± {food_ci:.2}  ticks {ticks:.1} ± {ticks_ci:.1}  best length {best}  died {deaths}/{}",
+        "games {}  food/game {food:.2} ± {food_ci:.2}  ticks {ticks:.1} ± {ticks_ci:.1}  best length {best}  died {deaths}/{}  turns L {left:.0}% S {:.0}% R {right:.0}%",
         eps.len(),
-        eps.len()
+        eps.len(),
+        100.0 - left - right
     )
 }
 
@@ -280,6 +316,7 @@ mod tests {
             activity: ActivityStats { mean, active, saturated },
             steering_mean: 0.0,
             steering_diff: 0.0,
+            steering_signal: 0.0,
             action: Action::Straight,
         };
         let flat: Vec<_> = (0..20).map(|_| p(0.1, 0.4, 0.0)).collect();

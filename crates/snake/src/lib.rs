@@ -4,11 +4,15 @@
 //! food sequence comes from a seed, so any game can be replayed exactly.
 //! The snake turns relative to its heading: left, straight or right.
 
+mod render;
+
 use std::collections::VecDeque;
 
 use rand::{Rng, SeedableRng};
 use rand_chacha::ChaCha8Rng;
 use serde::{Deserialize, Serialize};
+
+pub use render::{render_ascii, View};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[repr(u8)]

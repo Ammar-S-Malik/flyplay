@@ -1,5 +1,5 @@
 //! `flyplay body-speed`: drive simulated fly bodies with random drives and time them
-//! (milestone 1 of docs/body-plan.md).
+//! (milestone 1 of the former body plan; parked, see docs/plan.md).
 
 use std::time::Instant;
 

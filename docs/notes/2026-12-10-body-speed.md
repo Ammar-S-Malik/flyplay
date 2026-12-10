@@ -1,6 +1,6 @@
 # Body speed: FlyGym on this PC
 
-Milestone 1 of [body-plan.md](../body-plan.md) asks first whether the fly walks and turns on command, and how many 50 ms decisions per second the body runs. Measured on the same 16-thread desktop as the [Doom speed notes](2026-12-09-doom-speed.md).
+Milestone 1 of the former body plan (now parked: [plan.md](../plan.md#parked-work)) asks first whether the fly walks and turns on command, and how many 50 ms decisions per second the body runs. Measured on the same 16-thread desktop as the [Doom speed notes](2026-12-09-doom-speed.md).
 
 ## Which FlyGym
 

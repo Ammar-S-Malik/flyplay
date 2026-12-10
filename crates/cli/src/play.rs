@@ -6,7 +6,7 @@ use std::time::Instant;
 use anyhow::Result;
 use flyplay_brain::{Brain, Params, Readout};
 use flyplay_snake::{layout_name, HELD_OUT_LAYOUTS};
-use flyplay_train::{play_brain, play_random, summarize, Agent, EpisodeStats};
+use flyplay_train::{play_brain, play_random, probe_brain, settled, summarize, Agent, EpisodeStats};
 use flyplay_vision::Retina;
 
 use crate::config::Config;
@@ -42,7 +42,8 @@ pub fn probe(cfg: &Config, graph: Option<&Path>, ticks: u32) -> Result<()> {
         "tick", "mean", "active", "saturated", "steer mean", "steer L-R"
     );
     let mut probes = Vec::new();
-    let eps = play_brain(&mut agent, &cfg.game, &cfg.run.layouts[..1], cfg.run.seed, ticks, |p| {
+    let turn_threshold = agent.readout.cfg.threshold;
+    let eps = probe_brain(&mut agent, &cfg.game, &cfg.run.layouts[..1], cfg.run.seed, ticks, |p| {
         println!(
             "{:>5} {:>9.5} {:>7.4} {:>9.4} {:>11.6} {:>11.6}  {:?}",
             p.tick,
@@ -57,15 +58,23 @@ pub fn probe(cfg: &Config, graph: Option<&Path>, ticks: u32) -> Result<()> {
     });
     let Some(last) = probes.last() else { return Ok(()) };
     let reached = probes.iter().map(|p| p.steering_mean).fold(0.0f32, f32::max);
-    let stable = last.activity.active > 0.001 && last.activity.saturated < 0.5;
-    println!("\ngame: {}", summarize(&eps));
+    let max_diff = probes.iter().map(|p| p.steering_diff.abs()).fold(0.0f32, f32::max);
+    println!("\ngames during probe: {}", summarize(&eps));
     println!(
-        "activity stable: {}  (last tick: {:.2}% active, {:.2}% saturated)",
-        if stable { "yes" } else { "NO" },
+        "last tick: {:.2}% active, {:.2}% saturated, mean rate {:.5}",
         100.0 * last.activity.active,
-        100.0 * last.activity.saturated
+        100.0 * last.activity.saturated,
+        last.activity.mean
     );
+    match settled(&probes, 10) {
+        Ok(()) => println!("activity settled: yes"),
+        Err(why) => println!("activity settled: NO ({why})"),
+    }
     println!("reaches steering neurons: {}  (peak mean rate {reached:.6})", if reached > 1e-4 { "yes" } else { "NO" });
+    println!(
+        "steering strong enough to turn: {}  (peak |L-R| {max_diff:.6}, turn threshold {turn_threshold})",
+        if max_diff > turn_threshold { "yes" } else { "NO" }
+    );
     Ok(())
 }
 

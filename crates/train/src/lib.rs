@@ -55,6 +55,32 @@ pub fn play_brain(
     layouts: &[u32],
     seed: u64,
     max_ticks: u32,
+    probe: impl FnMut(&TickProbe),
+) -> Vec<EpisodeStats> {
+    run(agent, cfg, layouts, seed, max_ticks, false, probe)
+}
+
+/// Run for exactly `ticks` ticks, starting a new game whenever one ends but
+/// never resetting the brain, so activity can be watched for as long as needed.
+/// Returns every game played, finished or not.
+pub fn probe_brain(
+    agent: &mut Agent,
+    cfg: &GameConfig,
+    layouts: &[u32],
+    seed: u64,
+    ticks: u32,
+    probe: impl FnMut(&TickProbe),
+) -> Vec<EpisodeStats> {
+    run(agent, cfg, layouts, seed, ticks, true, probe)
+}
+
+fn run(
+    agent: &mut Agent,
+    cfg: &GameConfig,
+    layouts: &[u32],
+    seed: u64,
+    max_ticks: u32,
+    restart: bool,
     mut probe: impl FnMut(&TickProbe),
 ) -> Vec<EpisodeStats> {
     let bs = agent.brain.batch();
@@ -64,6 +90,8 @@ pub fn play_brain(
     let mut actions = vec![Action::Straight; bs];
     let mut results: Vec<StepResult> = Vec::with_capacity(bs);
     let mut died = vec![false; bs];
+    let mut finished: Vec<EpisodeStats> = Vec::new();
+    let mut next_seed = seed.wrapping_add(bs as u64);
 
     for tick in 0..max_ticks {
         if games.all_done() {
@@ -94,6 +122,20 @@ pub fn play_brain(
         for (d, r) in died.iter_mut().zip(&results) {
             *d |= r.died;
         }
+        if restart {
+            for (b, d) in died.iter_mut().enumerate() {
+                if games.games[b].done {
+                    finished.push(episode(&games.games[b], *d));
+                    games.reset(b, next_seed);
+                    next_seed = next_seed.wrapping_add(1);
+                    *d = false;
+                }
+            }
+        }
+    }
+    if restart {
+        finished.extend(games.games.iter().zip(&died).filter(|(g, _)| g.ticks > 0).map(|(g, &d)| episode(g, d)));
+        return finished;
     }
     collect(&games, &died)
 }
@@ -118,20 +160,32 @@ pub fn play_random(cfg: &GameConfig, layouts: &[u32], n: usize, seed: u64, max_t
     collect(&games, &died)
 }
 
+fn episode(g: &flyplay_snake::Game, died: bool) -> EpisodeStats {
+    EpisodeStats { layout: g.layout, food: g.food_eaten, length: g.len(), ticks: g.ticks, reward: g.total_reward, died }
+}
+
 fn collect(games: &Batch, died: &[bool]) -> Vec<EpisodeStats> {
-    games
-        .games
-        .iter()
-        .zip(died)
-        .map(|(g, &died)| EpisodeStats {
-            layout: g.layout,
-            food: g.food_eaten,
-            length: g.len(),
-            ticks: g.ticks,
-            reward: g.total_reward,
-            died,
-        })
-        .collect()
+    games.games.iter().zip(died).map(|(g, &d)| episode(g, d)).collect()
+}
+
+/// Has activity levelled off? Compares the mean rate at the end of the probe
+/// with `window` ticks earlier, and checks it is neither dead nor saturated.
+pub fn settled(probes: &[TickProbe], window: usize) -> Result<(), String> {
+    if probes.len() <= window {
+        return Err(format!("only {} ticks; need more than {window}", probes.len()));
+    }
+    let last = probes[probes.len() - 1].activity;
+    let before = probes[probes.len() - 1 - window].activity;
+    let drift = (last.mean - before.mean).abs() / last.mean.max(1e-6);
+    if last.active < 0.001 {
+        Err(format!("activity died out ({:.3}% active)", 100.0 * last.active))
+    } else if last.saturated > 0.5 {
+        Err(format!("{:.1}% of neurons saturated", 100.0 * last.saturated))
+    } else if drift > 0.05 {
+        Err(format!("mean rate still changing {:.1}% over the last {window} ticks", 100.0 * drift))
+    } else {
+        Ok(())
+    }
 }
 
 /// Mean and 95% confidence half-width (normal approximation).
@@ -196,6 +250,43 @@ mod tests {
         assert_eq!(eps.len(), 4);
         assert!(eps.iter().all(|e| e.ticks > 0));
         assert!(max_steer > 0.0, "no activity reached the steering neurons");
+    }
+
+    #[test]
+    fn probe_runs_full_length_across_games() {
+        let c = synthetic(&SynthOptions { neurons: 3000, fan_in: 10, seed: 0 });
+        let bcfg = BrainConfig::default();
+        let mut agent = Agent {
+            brain: Brain::new(&c, bcfg.clone(), 1),
+            params: Params::uniform(c.n_cell_types(), 1, &bcfg),
+            retina: Retina::new(&c, &VisionConfig::default(), 32).unwrap(),
+            readout: Readout::new(&c, ReadoutConfig::default()).unwrap(),
+            view: View::default(),
+        };
+        let mut probes = vec![];
+        let short = GameConfig { timeout_base: 5, timeout_per_length: 0, ..GameConfig::default() };
+        let eps = probe_brain(&mut agent, &short, &[0], 1, 60, |p| probes.push(*p));
+        assert_eq!(probes.len(), 60);
+        assert_eq!(eps.iter().map(|e| e.ticks).sum::<u32>(), 60);
+        assert!(eps.len() > 1, "games time out after 5 ticks without food, so several must be played");
+    }
+
+    #[test]
+    fn settled_detects_drift_death_and_saturation() {
+        let p = |mean, active, saturated| TickProbe {
+            tick: 0,
+            activity: ActivityStats { mean, active, saturated },
+            steering_mean: 0.0,
+            steering_diff: 0.0,
+            action: Action::Straight,
+        };
+        let flat: Vec<_> = (0..20).map(|_| p(0.1, 0.4, 0.0)).collect();
+        assert!(settled(&flat, 10).is_ok());
+        let rising: Vec<_> = (0..20).map(|t| p(0.01 * t as f32, 0.4, 0.0)).collect();
+        assert!(settled(&rising, 10).unwrap_err().contains("still changing"));
+        assert!(settled(&[p(0.0, 0.0, 0.0); 20], 10).unwrap_err().contains("died out"));
+        assert!(settled(&[p(0.9, 1.0, 0.9); 20], 10).unwrap_err().contains("saturated"));
+        assert!(settled(&flat[..5], 10).is_err());
     }
 
     #[test]

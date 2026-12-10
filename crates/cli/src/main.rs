@@ -73,7 +73,7 @@ enum Cmd {
         /// Use this graph instead of the config's (e.g. a control graph).
         #[arg(long)]
         graph: Option<PathBuf>,
-        #[arg(long, default_value_t = 30)]
+        #[arg(long, default_value_t = 60)]
         ticks: u32,
     },
     /// Play many games and report the score.

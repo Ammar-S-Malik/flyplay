@@ -61,9 +61,11 @@ def make_sim(vision: bool, timestep: float, pillars=(), shade: float = 1.0, roam
     fly = Fly(enable_adhesion=True, draw_adhesion=False, enable_vision=vision, render_raw_vision=False,
               contact_sensor_placements=CONTACTS, actuated_joints=all_leg_dofs, floor_collisions=collide)
     if follow:
-        # A camera that follows the fly from behind and above, without turning with it.
+        # A camera that follows the fly from behind and above, without turning with it. In an
+        # arena it looks almost straight down from above the ceiling, which `frame` hides.
+        pos, y = ((0, -8, 28), (0, 0.96, 0.27)) if arena_xml else ((0, -16, 14), (0, 0.66, 0.75))
         fly.model.find("body", "Thorax").add(
-            "camera", name="follow", mode="track", pos=(0, -16, 14), xyaxes=(1, 0, 0, 0, 0.66, 0.75), fovy=50)
+            "camera", name="follow", mode="track", pos=pos, xyaxes=(1, 0, 0) + y, fovy=50)
     # FlyGym's default floor is drawn 100 mm out (it collides everywhere); past it the eyes see a
     # white void, which flies reach within a T1 episode. Draw it 1 m out instead.
     arena = FlatTerrain(size=(1000, 1000))
@@ -174,11 +176,16 @@ class Body:
 
     def check_touches(self):
         x, y, _ = self.d.xpos[self.thorax]
+        rot = self.d.xmat[self.thorax].reshape(3, 3)
+        # In a room, the head reaching a medkit picks it up, as walking over one does in Doom
+        # (from the thorax alone, a fly nosing a medkit stops ~1.5 mm short of a touch).
+        hx, hy = x + HEAD_MM * rot[0, 0], y + HEAD_MM * rot[1, 0]
         moved = False
         for g in self.roam:
             px, py = self.m.geom_pos[g, :2]
             d2 = (px - x) ** 2 + (py - y) ** 2
-            if d2 < TOUCH ** 2:
+            head_in = self.spots is not None and (px - hx) ** 2 + (py - hy) ** 2 < (ROAM_RADIUS + 0.3) ** 2
+            if d2 < TOUCH ** 2 or head_in:
                 self.touches += 1
                 self.place(g, 8.0, 25.0)  # a touched pillar reappears elsewhere, like Doom's medkits
                 moved = True
@@ -297,7 +304,13 @@ class Body:
         import cv2
 
         self.total = getattr(self, "total", 0) + self.touches if t > 0 else 0
+        # The ceiling is see-through for this camera only (the eyes still see it).
+        ceiling = self.mujoco.mj_name2id(self.m, self.mujoco.mjtObj.mjOBJ_GEOM, "ceiling")
+        if ceiling >= 0:
+            alpha, self.m.geom_rgba[ceiling, 3] = self.m.geom_rgba[ceiling, 3], 0.0
         img = np.ascontiguousarray(self.sim.physics.render(width=960, height=720, camera_id=f"{self.sim.fly.name}/follow"))
+        if ceiling >= 0:
+            self.m.geom_rgba[ceiling, 3] = alpha
         if eyes.shape[1]:
             retina = self.sim.fly.retina
             views = []
@@ -311,7 +324,8 @@ class Body:
                 cv2.putText(img, name, (x, 206), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 1, cv2.LINE_AA)
         if self.panel_names and self.panel_now:
             self.draw_panel(img)
-        lines = [self.label, f"{t:4.1f} s   pillars touched {self.total}"]
+        thing = "medkits" if self.spots is not None else "pillars touched"
+        lines = [self.label, f"{t:4.1f} s   {thing} {self.total}"]
         for i, text in enumerate(l for l in lines if l):
             for colour, width in (((0, 0, 0), 5), ((255, 255, 255), 2)):  # outlined, readable on any background
                 cv2.putText(img, text, (230, 40 + 32 * i), cv2.FONT_HERSHEY_SIMPLEX, 0.8, colour, width, cv2.LINE_AA)
@@ -323,19 +337,23 @@ class Body:
         import cv2
 
         self.panel_history.append(list(self.panel_now))
-        hist = np.array(self.panel_history[-160:], dtype=np.float32)
-        top, height, left, width = 520, 190, 10, 940
+        whole = np.array(self.panel_history, dtype=np.float32)
+        hist = whole[-160:]
+        top, height, left, width = 520, 190, 10, 940  # each trace spans its own range this episode
         shade = img[top:top + height, left:left + width].astype(np.float32)
         img[top:top + height, left:left + width] = (shade * 0.35).astype(np.uint8)
         colours = [(80, 200, 255), (255, 160, 60), (120, 255, 120), (255, 90, 90), (230, 230, 80), (200, 120, 255)]
         rows = len(self.panel_names)
         row_h = height / rows
+        x0 = left + 250  # traces start right of the labels
         for i, name in enumerate(self.panel_names):
-            series = hist[:, i] if hist.shape[1] > i else np.zeros(len(hist))
-            peak = max(float(np.abs(np.array(self.panel_history)[:, i]).max()), 1e-9)
+            if whole.shape[1] <= i:
+                break
+            lo, hi = float(whole[:, i].min()), float(whole[:, i].max())
+            span = max(hi - lo, 1e-9)
             y0 = top + (i + 1) * row_h - 4
-            pts = [(left + 150 + int(k * (width - 160) / 159), int(y0 - (row_h - 10) * max(0.0, v) / peak))
-                   for k, v in enumerate(series)]
+            pts = [(x0 + int(k * (left + width - 10 - x0) / 159), int(y0 - (row_h - 10) * (v - lo) / span))
+                   for k, v in enumerate(hist[:, i])]
             c = colours[i % len(colours)]
             if len(pts) > 1:
                 cv2.polylines(img, [np.array(pts, np.int32)], False, c, 2, cv2.LINE_AA)

@@ -12,6 +12,7 @@
 pub mod controls;
 pub mod flywire;
 mod io;
+pub mod synth;
 
 use std::collections::HashMap;
 

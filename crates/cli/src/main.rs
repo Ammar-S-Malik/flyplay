@@ -222,6 +222,10 @@ enum Cmd {
         /// Mirror the world left to right in the eyes.
         #[arg(long)]
         mirror: bool,
+        /// Instead of roaming pillars, one fixed pillar at X,Y mm: a closed-loop check of
+        /// the steering sign.
+        #[arg(long, value_delimiter = ',', allow_hyphen_values = true)]
+        approach: Option<Vec<f32>>,
     },
     /// Drive simulated fly bodies with random drives and time them (FlyGym).
     BodySpeed {
@@ -251,12 +255,12 @@ fn main() -> Result<()> {
         Cmd::BodyEye { config, graph, ticks, distance, offset } => {
             body::eye_probe(&config::load(&config)?, graph.as_deref(), ticks, distance, offset)?
         }
-        Cmd::T1 { config, graph, policy, episodes, decisions, mirror } => {
+        Cmd::T1 { config, graph, policy, episodes, decisions, mirror, approach } => {
             let mut cfg = config::load(&config)?;
             if let Some(b) = cfg.body.as_mut() {
                 b.mirror |= mirror;
             }
-            body::t1(&cfg, graph.as_deref(), policy, episodes, decisions)?
+            body::t1(&cfg, graph.as_deref(), policy, episodes, decisions, approach.map(|a| [a[0], a[1]]))?
         }
         Cmd::Wad { file, map } => wad_info(&file, map.as_deref())?,
         Cmd::Arena { file, map, radius, out } => arena(&file, &map, radius, &out)?,

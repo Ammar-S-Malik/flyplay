@@ -142,9 +142,23 @@ const WARMUP_TICKS: usize = 30;
 
 /// Task T1 closed loop (body milestone 3): flies walk among bright pillars for
 /// `decisions` decisions; the score is pillars touched per episode.
-pub fn t1(cfg: &Config, graph: Option<&Path>, policy: Policy, episodes: usize, decisions: usize) -> Result<()> {
+///
+/// With `approach` = (x, y), there is instead one fixed pillar at (x, y) mm (the fly starts
+/// at the origin facing +x) and no roaming pillars; the score is the closest approach and
+/// the turn toward the pillar's side, a direct check of the steering sign in closed loop.
+pub fn t1(
+    cfg: &Config,
+    graph: Option<&Path>,
+    policy: Policy,
+    episodes: usize,
+    decisions: usize,
+    approach: Option<[f32; 2]>,
+) -> Result<()> {
     let mut bc = cfg.body.clone().context("this config has no [body] section")?;
-    if bc.roaming == 0 {
+    if let Some([x, y]) = approach {
+        bc.pillars = vec![[x, y, 1.5]];
+        bc.roaming = 0;
+    } else if bc.roaming == 0 {
         bc.roaming = 8;
     }
     let batch = cfg.run.batch.clamp(1, episodes);
@@ -170,6 +184,7 @@ pub fn t1(cfg: &Config, graph: Option<&Path>, policy: Policy, episodes: usize, d
     };
     let mut rng = ChaCha8Rng::seed_from_u64(cfg.run.seed);
     let (mut touched, mut walked, mut turning, mut signals) = (vec![], vec![], vec![], vec![]);
+    let (mut closest, mut toward) = (vec![], vec![]);
     let t0 = Instant::now();
     let mut done = 0;
     while done < episodes {
@@ -195,6 +210,7 @@ pub fn t1(cfg: &Config, graph: Option<&Path>, policy: Policy, episodes: usize, d
             }
         }
         let mut path = vec![0.0f64; batch];
+        let mut near = vec![f64::INFINITY; batch];
         let mut steer = vec![0.0f64; batch];
         let mut last: Vec<_> = start.clone();
         for _ in 0..decisions {
@@ -221,6 +237,9 @@ pub fn t1(cfg: &Config, graph: Option<&Path>, policy: Policy, episodes: usize, d
                 let e = env.state(b);
                 path[b] += ((e.x - last[b].x).powi(2) + (e.y - last[b].y).powi(2)).sqrt() as f64;
                 steer[b] += s[b].abs() as f64 / decisions as f64;
+                if let Some([px, py]) = approach {
+                    near[b] = near[b].min(((e.x - px).powi(2) + (e.y - py).powi(2)).sqrt() as f64);
+                }
                 last[b] = e;
             }
         }
@@ -228,6 +247,11 @@ pub fn t1(cfg: &Config, graph: Option<&Path>, policy: Policy, episodes: usize, d
             touched.push(env.touched(b) as f64);
             walked.push(path[b]);
             turning.push(steer[b]);
+            if let Some([_, py]) = approach {
+                closest.push(near[b]);
+                // Positive: turned toward the pillar's side (heading grows to the left, +y).
+                toward.push((turned(start[b].heading, env.state(b).heading) * py.signum()) as f64);
+            }
         }
         done += n;
         eprint!("\r{done}/{episodes} episodes ({:.0} s)", t0.elapsed().as_secs_f32());
@@ -243,6 +267,13 @@ pub fn t1(cfg: &Config, graph: Option<&Path>, policy: Policy, episodes: usize, d
         decisions as f32 * bc.decision,
         t0.elapsed().as_secs_f32()
     );
+    if !closest.is_empty() {
+        let (c, cci) = mean_ci(&closest);
+        let (tw, twci) = mean_ci(&toward);
+        println!(
+            "  fixed pillar: closest approach {c:.2} ± {cci:.2} mm; turned toward its side {tw:+.1} ± {twci:.1} deg"
+        );
+    }
     if !signals.is_empty() {
         signals.iter_mut().for_each(|s| *s = s.abs());
         signals.sort_by(|a, b| a.total_cmp(b));

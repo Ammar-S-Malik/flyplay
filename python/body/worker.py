@@ -38,7 +38,8 @@ ROAM_FAR = 30.0  # a pillar left this far behind moves back near the fly
 TOUCH = ROAM_RADIUS + 0.5  # the thorax this close to a pillar's axis touches it
 
 
-def make_sim(vision: bool, timestep: float, pillars=(), shade: float = 1.0, roaming: int = 0, arena_xml=None, plain_floor: bool = False):
+def make_sim(vision: bool, timestep: float, pillars=(), shade: float = 1.0, roaming: int = 0, arena_xml=None, plain_floor: bool = False,
+             follow: bool = False):
     from flygym_gymnasium import Fly
     from flygym_gymnasium.arena import FlatTerrain
     from flygym_gymnasium.preprogrammed import all_leg_dofs
@@ -50,6 +51,10 @@ def make_sim(vision: bool, timestep: float, pillars=(), shade: float = 1.0, roam
     collide = get_collision_geometries("legs") + (BODY_GEOMS if arena_xml else [])
     fly = Fly(enable_adhesion=True, draw_adhesion=False, enable_vision=vision, render_raw_vision=False,
               contact_sensor_placements=CONTACTS, actuated_joints=all_leg_dofs, floor_collisions=collide)
+    if follow:
+        # A camera that follows the fly from behind and above, without turning with it.
+        fly.model.find("body", "Thorax").add(
+            "camera", name="follow", mode="track", pos=(0, -16, 14), xyaxes=(1, 0, 0, 0, 0.66, 0.75), fovy=50)
     arena = FlatTerrain()
     if plain_floor:
         # One grey instead of FlyGym's chequers, whose edges flow past the eyes as the fly walks.
@@ -80,11 +85,13 @@ def make_sim(vision: bool, timestep: float, pillars=(), shade: float = 1.0, roam
 
 class Body:
     def __init__(self, vision: bool, chunk: int, exact: bool, decision_s: float, timestep: float = 1e-4, pillars=(), shade: float = 1.0,
-                 roaming: int = 0, mirror: bool = False, arena_xml=None, plain_floor: bool = False):
+                 roaming: int = 0, mirror: bool = False, arena_xml=None, plain_floor: bool = False,
+                 record=None, label: str = ""):
         import mujoco
 
         self.mujoco = mujoco
-        self.sim = make_sim(vision, timestep, pillars, shade, roaming, arena_xml, plain_floor)
+        self.sim = make_sim(vision, timestep, pillars, shade, roaming, arena_xml, plain_floor, follow=bool(record))
+        self.record, self.label, self.frames, self.last_eyes = record, label, [], None
         self.mirror = mirror
         self.vision, self.exact = vision, exact
         self.chunk = 1 if exact else chunk
@@ -121,6 +128,7 @@ class Body:
         for g in self.roam:
             self.place(g, 5.0, 30.0)
         self.mujoco.mj_kinematics(self.m, self.d)
+        self.frames = []  # a recording keeps only the last episode
 
     def place(self, g, near, far):
         """Put pillar geom `g` at a random spot `near` to `far` mm from the fly."""
@@ -178,8 +186,39 @@ class Body:
         heading = np.degrees(np.arctan2(rot[1, 0], rot[0, 0]))
         flags = FLIPPED if rot[2, 2] < 0 else 0
         eyes = self.eyes() if self.vision else np.zeros((2, 0, 2), np.uint8)
+        if self.record:
+            self.frames.append(self.frame(eyes, len(self.frames) * self.steps * self.sim.timestep))
         touches, self.touches = min(self.touches, 255), 0
         return float(x), float(y), float(heading), flags, touches, eyes
+
+    def frame(self, eyes, t):
+        """One video frame: the follow camera, with what each eye sees inset at the top."""
+        import cv2
+
+        self.total = getattr(self, "total", 0) + self.touches if t > 0 else 0
+        img = np.ascontiguousarray(self.sim.physics.render(width=960, height=720, camera_id=f"{self.sim.fly.name}/follow"))
+        if eyes.shape[1]:
+            retina = self.sim.fly.retina
+            views = []
+            for e in range(2):
+                v = retina.hex_pxls_to_human_readable(eyes[e].max(axis=1).astype(np.float32) / 255.0)
+                v = (np.clip(v, 0, 1) * 255).astype(np.uint8)
+                views.append(cv2.resize(cv2.cvtColor(v, cv2.COLOR_GRAY2RGB), (200, 176)))
+            img[10:186, 10:210] = views[0]
+            img[10:186, 750:950] = views[1]
+            for x, name in ((10, "left eye"), (750, "right eye")):
+                cv2.putText(img, name, (x, 206), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 1, cv2.LINE_AA)
+        lines = [self.label, f"{t:4.1f} s   pillars touched {self.total}"]
+        for i, text in enumerate(l for l in lines if l):
+            cv2.putText(img, text, (230, 40 + 32 * i), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255, 255, 255), 2, cv2.LINE_AA)
+        return img
+
+    def save(self):
+        if self.record and self.frames:
+            import imageio
+
+            imageio.mimwrite(self.record, self.frames, fps=round(1.0 / (self.steps * self.sim.timestep)),
+                             quality=8, macro_block_size=8)
 
     def eyes(self):
         """Render both eyes now and read each ommatidium's two channels."""
@@ -213,8 +252,10 @@ def serve(body: Body):
         try:
             cmd = read_exact(inp, 1)
         except EOFError:
+            body.save()
             return
         if cmd == b"Q":
+            body.save()
             return
         if cmd == b"R":
             (seed,) = struct.unpack("<Q", read_exact(inp, 8))
@@ -242,13 +283,15 @@ def main():
     p.add_argument("--arena", help="an arena.xml from `flyplay arena`: a section of a Doom map")
     p.add_argument("--roaming", type=int, default=0, help="task T1: pillars placed by the episode seed, moved on touch")
     p.add_argument("--mirror", action="store_true", help="mirror the world left to right in the eyes")
+    p.add_argument("--record", help="write the last episode as a video (mp4) from a camera following the fly")
+    p.add_argument("--label", default="", help="a caption for the recording")
     p.add_argument("--decision", type=float, default=0.05, help="seconds of fly time per decision")
     a = p.parse_args()
     os.environ.setdefault("MUJOCO_GL", "egl" if sys.platform.startswith("linux") else "glfw")
     pillars = [tuple(float(v) for v in s.split(",")) for s in a.pillar]
     serve(Body(not a.no_vision, a.chunk, a.exact, a.decision, pillars=pillars, shade=a.pillar_shade,
                roaming=a.roaming, mirror=a.mirror, arena_xml=a.arena,
-               plain_floor=a.plain_floor))
+               plain_floor=a.plain_floor, record=a.record, label=a.label))
 
 
 if __name__ == "__main__":

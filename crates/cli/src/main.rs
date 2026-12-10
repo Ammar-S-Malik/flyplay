@@ -226,6 +226,12 @@ enum Cmd {
         /// the steering sign.
         #[arg(long, value_delimiter = ',', allow_hyphen_values = true)]
         approach: Option<Vec<f32>>,
+        /// Record the first fly's last episode as a video (mp4).
+        #[arg(long)]
+        record: Option<PathBuf>,
+        /// A caption for the recording.
+        #[arg(long, default_value = "")]
+        label: String,
     },
     /// Drive simulated fly bodies with random drives and time them (FlyGym).
     BodySpeed {
@@ -255,10 +261,12 @@ fn main() -> Result<()> {
         Cmd::BodyEye { config, graph, ticks, distance, offset } => {
             body::eye_probe(&config::load(&config)?, graph.as_deref(), ticks, distance, offset)?
         }
-        Cmd::T1 { config, graph, policy, episodes, decisions, mirror, approach } => {
+        Cmd::T1 { config, graph, policy, episodes, decisions, mirror, approach, record, label } => {
             let mut cfg = config::load(&config)?;
             if let Some(b) = cfg.body.as_mut() {
                 b.mirror |= mirror;
+                b.record = record;
+                b.label = label;
             }
             body::t1(&cfg, graph.as_deref(), policy, episodes, decisions, approach.map(|a| [a[0], a[1]]))?
         }

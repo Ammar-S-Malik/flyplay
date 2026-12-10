@@ -39,6 +39,11 @@ pub struct BodyConfig {
     pub mirror: bool,
     /// A plain grey floor instead of FlyGym's chequers.
     pub plain_floor: bool,
+    /// Record the first fly's last episode as a video, from a camera following it, with
+    /// both eyes' views inset.
+    pub record: Option<PathBuf>,
+    /// A caption for the recording.
+    pub label: String,
     /// Descending drive when walking straight, both sides.
     pub base: f32,
     /// How far a full-strength turn moves the two drives apart: left `base + k·s`, right
@@ -60,6 +65,8 @@ impl Default for BodyConfig {
             roaming: 0,
             mirror: false,
             plain_floor: false,
+            record: None,
+            label: String::new(),
             base: 1.0,
             k: 0.6,
         }
@@ -109,7 +116,8 @@ impl BodyEnv {
         ensure!(cfg.python.exists(), "no Python at {}: run `uv sync` in python/", cfg.python.display());
         ensure!(cfg.worker.exists(), "no worker script at {}", cfg.worker.display());
         let mut workers = Vec::with_capacity(n);
-        for _ in 0..n {
+        for i in 0..n {
+            let record = cfg.record.as_ref().filter(|_| i == 0);
             let mut child = Command::new(&cfg.python)
                 .arg(&cfg.worker)
                 .args(["--decision", &cfg.decision.to_string()])
@@ -119,6 +127,14 @@ impl BodyEnv {
                 .args(["--roaming", &cfg.roaming.to_string()])
                 .args(cfg.mirror.then_some("--mirror"))
                 .args(cfg.plain_floor.then_some("--plain-floor"))
+                .args(
+                    record
+                        .map(|r| {
+                            ["--record".into(), r.as_os_str().to_owned(), "--label".into(), cfg.label.clone().into()]
+                        })
+                        .into_iter()
+                        .flatten(),
+                )
                 .args(cfg.pillars.iter().flat_map(|[x, y, r]| ["--pillar".to_string(), format!("{x},{y},{r}")]))
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())

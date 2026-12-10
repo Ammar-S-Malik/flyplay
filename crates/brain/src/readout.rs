@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::Brain;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct ReadoutConfig {
     pub steering_types: Vec<String>,
     /// Mean-rate difference (left minus right) needed to turn rather than go straight.

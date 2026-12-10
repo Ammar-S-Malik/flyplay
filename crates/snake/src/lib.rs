@@ -45,7 +45,7 @@ impl Dir {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct GameConfig {
     pub width: usize,
     pub height: usize,

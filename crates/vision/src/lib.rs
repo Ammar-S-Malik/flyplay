@@ -16,7 +16,7 @@ use flyplay_connectome::{Connectome, Side};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct VisionConfig {
     /// Cell types that receive the image.
     pub input_types: Vec<String>,

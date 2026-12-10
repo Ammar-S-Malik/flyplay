@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::{Cell, Game};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct View {
     /// Image width and height in pixels.
     pub size: usize,

@@ -28,7 +28,7 @@ use serde::{Deserialize, Serialize};
 pub use readout::{Readout, ReadoutConfig, Turn};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct BrainConfig {
     /// Simulation steps per game tick, so activity has time to spread.
     pub steps_per_tick: usize,

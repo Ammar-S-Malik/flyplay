@@ -31,7 +31,7 @@ CONTACTS = [f"{leg}{seg}" for leg in ("LF", "LM", "LH", "RF", "RM", "RH")
             for seg in ("Tibia", "Tarsus1", "Tarsus2", "Tarsus3", "Tarsus4", "Tarsus5")]
 
 
-def make_sim(vision: bool, timestep: float):
+def make_sim(vision: bool, timestep: float, pillars=(), shade: float = 1.0):
     from flygym_gymnasium import Fly
     from flygym_gymnasium.arena import FlatTerrain
     from flygym_gymnasium.preprogrammed import all_leg_dofs
@@ -39,15 +39,21 @@ def make_sim(vision: bool, timestep: float):
 
     fly = Fly(enable_adhesion=True, draw_adhesion=False, enable_vision=vision, render_raw_vision=False,
               contact_sensor_placements=CONTACTS, actuated_joints=all_leg_dofs)
-    return HybridTurningController(fly=fly, cameras=[], arena=FlatTerrain(), timestep=timestep)
+    arena = FlatTerrain()
+    for i, (x, y, r) in enumerate(pillars):
+        # Pillars 3 mm tall, of brightness `shade`, placed relative to where the fly starts (facing +x, +y to its left).
+        arena.root_element.worldbody.add(
+            "geom", name=f"pillar{i}", type="cylinder", size=(r, 1.5), pos=(x, y, 1.5), rgba=(shade, shade, shade, 1)
+        )
+    return HybridTurningController(fly=fly, cameras=[], arena=arena, timestep=timestep)
 
 
 class Body:
-    def __init__(self, vision: bool, chunk: int, exact: bool, decision_s: float, timestep: float = 1e-4):
+    def __init__(self, vision: bool, chunk: int, exact: bool, decision_s: float, timestep: float = 1e-4, pillars=(), shade: float = 1.0):
         import mujoco
 
         self.mujoco = mujoco
-        self.sim = make_sim(vision, timestep)
+        self.sim = make_sim(vision, timestep, pillars, shade)
         self.vision, self.exact = vision, exact
         self.chunk = 1 if exact else chunk
         self.steps = round(decision_s / timestep)
@@ -149,10 +155,14 @@ def main():
     p.add_argument("--no-vision", action="store_true")
     p.add_argument("--chunk", type=int, default=1, help="physics steps per CPG update (lean loop)")
     p.add_argument("--exact", action="store_true", help="FlyGym's own controller, every physics step")
+    p.add_argument("--pillar", action="append", default=[], metavar="X,Y,R",
+                   help="a dark pillar at (X, Y) mm from the fly's start, radius R mm (repeatable)")
+    p.add_argument("--pillar-shade", type=float, default=1.0, help="pillar brightness, 0 black to 1 white")
     p.add_argument("--decision", type=float, default=0.05, help="seconds of fly time per decision")
     a = p.parse_args()
     os.environ.setdefault("MUJOCO_GL", "egl" if sys.platform.startswith("linux") else "glfw")
-    serve(Body(not a.no_vision, a.chunk, a.exact, a.decision))
+    pillars = [tuple(float(v) for v in s.split(",")) for s in a.pillar]
+    serve(Body(not a.no_vision, a.chunk, a.exact, a.decision, pillars=pillars, shade=a.pillar_shade))
 
 
 if __name__ == "__main__":

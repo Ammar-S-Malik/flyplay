@@ -25,6 +25,11 @@ pub struct BodyConfig {
     /// FlyGym's own controller at every physics step, with its stumbling and retraction
     /// reflexes, instead of the lean loop (about 3.5 times slower).
     pub exact: bool,
+    /// Dark pillars, `[x, y, radius]` in mm from where the fly starts (it faces +x, with +y
+    /// to its left).
+    pub pillars: Vec<[f32; 3]>,
+    /// Pillar brightness, 0 (black) to 1 (white).
+    pub pillar_shade: f32,
 }
 
 impl Default for BodyConfig {
@@ -36,6 +41,8 @@ impl Default for BodyConfig {
             vision: true,
             decision: 0.05,
             exact: false,
+            pillars: vec![],
+            pillar_shade: 1.0,
         }
     }
 }
@@ -85,6 +92,8 @@ impl BodyEnv {
                 .args(["--decision", &cfg.decision.to_string()])
                 .args((!cfg.vision).then_some("--no-vision"))
                 .args(cfg.exact.then_some("--exact"))
+                .args(["--pillar-shade", &cfg.pillar_shade.to_string()])
+                .args(cfg.pillars.iter().flat_map(|[x, y, r]| ["--pillar".to_string(), format!("{x},{y},{r}")]))
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::inherit())

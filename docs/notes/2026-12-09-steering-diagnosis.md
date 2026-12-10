@@ -32,7 +32,27 @@ Raw pixels decode clean images at 100% but game frames at only 58%: a linear dec
 
 ## Options
 
-1. Read the change, not the level: compare steering activity with a slow running baseline, so the fast side-specific response drives turns.
+1. Read the change, not the level: compare steering activity with a slow running baseline, so the fast side-specific response drives turns. Tried below.
 2. Add adaptation to the neuron model so sustained recurrent activity fades (one extra per-type parameter).
 3. Make photoreceptors respond to change in brightness rather than brightness itself, as fly photoreceptors largely do.
 4. Let Stage A tune per-type gains, with the readout's bias as a free parameter, and score it on game play.
+
+## Follow-up: change-based readout in real games
+
+The readout gained `baseline_ticks`: it subtracts a running average of the left-minus-right difference and turns on what is left. 64 games per row on training layouts A–J, uniform gain, everything else as in `configs/real.toml`.
+
+| Setting | Food per game | Ticks survived | Turns L / straight / R |
+| --- | --- | --- | --- |
+| Random moves | 0.19 ± 0.11 | 28 | 32 / 36 / 32% |
+| Level readout, gain 1–2 | 0.03 | 7 | always straight |
+| Level readout, gain 4–8 | 0.02–0.03 | 125–130 (circling until timeout) | 97–99% left |
+| Change readout, gain 2, any baseline, threshold 0.01 | 0.03 | 7 | always straight |
+| Change readout, gain 8, baseline 5, threshold 0.01 | 0.09 ± 0.08 | 55 | 44 / 19 / 37% |
+| Change readout, gain 8, baseline 15, threshold 0.01 | 0.09 ± 0.07 | 108 | 58 / 12 / 30% |
+| Change readout, gain 2, baseline 5, threshold 0.0003 | 0.09 ± 0.07 | 65 | 55 / 33 / 12% |
+| **Change readout, gain 4, baseline 5, threshold 0.0003** | **0.16 ± 0.10** | 74 | 62 / 12 / 25% |
+
+- The change readout ends the stuck turning: the snake turns both ways and survives 2–10× longer.
+- It does not seek food. The best setting eats about 0.002 food per tick against random's 0.007, and its food per game is within random's interval. The Snake gate (beat random moves) is not passed.
+- A left lean remains in every setting.
+- Not yet run: the best setting over 256 games, on the random-wiring control, and on held-out layouts.

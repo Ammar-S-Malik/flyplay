@@ -17,11 +17,15 @@
 //! State is laid out neuron-major (`r[i * batch + b]`), so the batch values
 //! for one neuron sit together and the inner loop is a short dense vector.
 
+mod readout;
+
 use std::sync::Arc;
 
 use flyplay_connectome::{Connectome, Csr};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
+
+pub use readout::{Readout, ReadoutConfig, Turn};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]

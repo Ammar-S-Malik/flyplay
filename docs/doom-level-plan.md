@@ -1,8 +1,20 @@
 # FlyPlay: the fly in a Doom level
 
-The headline demo for the [body plan](body-plan.md). The same connectome that played Doom from pixels walks through a real Doom level in NeuroMechFly's body: it sees the map through its compound eyes, smells the medkits, escapes monsters and backs out of dead ends. Every behavior in the film is scored against controls and can be switched off with a lesion, so the demo shows results rather than staging them.
+**This is FlyPlay's main goal.** The same connectome that played Doom from pixels walks through a real Doom level in NeuroMechFly's body: it sees the map through its compound eyes, smells the medkits, escapes monsters and backs out of dead ends. Every behavior in the film is scored against controls and can be switched off with a lesion, so the demo shows results rather than staging them.
 
-This plan starts after body plan milestone 3 (T1 works untrained in a flat arena). A crowded level makes steering much harder to debug, so it comes second. The level is a place to score and film brains, not to train them: physics runs at about 0.3× real time on the desktop (see Speed budget).
+The [body plan](body-plan.md) is now a source of parts for this demo, not a path to follow in order. Each milestone below takes from it only what that step needs (see [What comes from the body plan](#what-comes-from-the-body-plan)).
+
+## Where it stands (2026-12-10)
+
+| Piece | State |
+| --- | --- |
+| Body bridge: FlyGym workers driven from Rust, lean stepping loop | Done: 16 flies at 0.74× real time ([speed notes](notes/2026-12-10-body-speed.md)) |
+| Real eye: ommatidia → FlyWire R7/R8 columns | Done: a bright pillar drives DNa01/02 on its side ([eye notes](notes/2026-12-10-body-eye.md)) |
+| Untrained steering to bright pillars (task T1) | Fails: the real graph leads random drive and walking straight but not every rewired control, and mirroring hurts it only within the noise ([T1 notes](notes/2026-12-10-body-t1.md)) |
+| WAD parser and one Freedoom room | Done: MAP01's start room loads; walls stop the fly, but walking head-on into one tips it over backward ([room notes](notes/2026-12-10-level-room.md)) |
+| Recording | A chase camera with both eyes inset: `flyplay t1 --record` |
+
+What this means for the plan: the untrained brain's pillar signal is about the size of its own noise, so **training is on the critical path**, and it now happens in the level itself.
 
 ## What the film shows
 
@@ -11,9 +23,11 @@ One continuous walk through a section of a Freedoom level, cut into four behavio
 | Moment | What happens | Circuit doing it | Lesion that breaks it |
 | --- | --- | --- | --- |
 | A medkit comes into view | The fly turns toward it, walks up, follows its odor plume the last stretch, stops on it | R7/R8 → central complex → DNa01/02; antennal ORNs → mushroom body | Mirror the eyes: it walks away; central complex removed: it wanders |
-| A monster approaches | The fly freezes, crouches and jumps away | Looming detectors (LC/LPLC) → giant fiber (DNp01) | Giant fiber silenced: the monster reaches it |
-| A dead-end corridor | The fly backs out and turns around | MDN (moonwalker descending neurons) | MDN silenced: it stays stuck at the wall |
-| A nukage floor | The fly avoids it; after Stage B, it learns to avoid it sooner | PPL1 punishment → mushroom body | Mushroom body removed: no learning |
+| A monster approaches | The fly freezes and runs or jumps away | Looming detectors (LC/LPLC) → giant fiber (DNp01) | Giant fiber silenced: the monster reaches it |
+| A dead-end corridor | The fly backs out and turns around | MDN (moonwalker descending neurons) | MDN silenced: it stays stuck at the wall, or tips over |
+| A nukage floor | The fly avoids it; with learning on, it avoids it sooner each time | PPL1 punishment → mushroom body | Mushroom body removed: no learning |
+
+The nukage row comes from the optional learning milestone; the film works without it.
 
 ## Pipeline
 
@@ -24,105 +38,136 @@ Freedoom WAD ──► crates/wad ──► crates/arena ──► arena.xml (MJ
                                                      crates/body (BodyEnv) ◄── brain + readout
 ```
 
-### 1. Parse the level: `crates/wad`
+### 1. Parse the level: `crates/wad` (built)
 
-Doom levels are 2.5D. A map is a set of **sectors** (floor polygons with a floor height, a ceiling height and a light level) bounded by **linedefs** (walls), with **sidedefs** naming each wall's texture. The WAD stores these as fixed-size records:
+Reads a WAD's directory and a map's vertices, linedefs, sidedefs, sectors and things (Doom format). Tested on a hand-made room and corridor; reads all 32 maps of `freedoom2.wad` (shipped with ViZDoom, copied into `data/`, git-ignored). Still to add: the textures and flats a section uses.
 
-| Lump | Used for |
-| --- | --- |
-| `VERTEXES` | Corner positions |
-| `LINEDEFS`, `SIDEDEFS` | Walls, which sector is on each side, wall textures |
-| `SECTORS` | Floor and ceiling heights, flats, light level |
-| `THINGS` | Start positions of medkits, monsters and the player |
+**Assets.** Freedoom's maps and textures only, under its BSD-style license, credited as it asks. id's original Doom assets are commercial and never go in the repo.
 
-Read the WAD directory, the map's lumps and the textures and flats the chosen section uses, and nothing else. Write unit tests against a tiny hand-made map, so the parser is tested without depending on Freedoom's files.
+### 2. Build the world: `crates/arena` (first version built)
 
-**Assets.** Use Freedoom's maps and textures only. They are released under a BSD-style license; credit Freedoom as its license asks. id's original Doom assets are commercial and never go in the repo. Like the FlyWire data, the WAD is downloaded into `data/` (git-ignored), not committed.
+`flyplay arena --map MAP01 --out <dir>` writes `arena.xml` and `items.json`.
 
-### 2. Build the world: `crates/arena`
-
-Write one MJCF file per map section.
-
-- **Walls:** each one-sided linedef becomes a thin box from floor to ceiling. Boxes collide faster and more reliably in MuJoCo than meshes. Merge collinear runs to cut the box count.
-- **Floors:** MuJoCo collides with a mesh using its convex hull, so a non-convex room would collide as if its alcoves were filled in. Triangulate each sector (earcut handles holes and pillars), then extrude each triangle into a prism down to the sector's floor height. Steps between sectors become ledges the fly has to climb.
-- **Ceilings:** extruded the same way. The fly's feet stick, and without ceilings it can walk up a wall and out of the map.
-- **Look:** Freedoom textures on walls and floors, and each sector's light level as its brightness, so the compound eye sees Doom's lighting: dark corridors and bright rooms. Clamp the darkest sectors to a floor brightness if the eye can't see in them.
-- **Scale:** one parameter, Doom units per millimetre. Set it so a corridor is a few body lengths wide. The fly walks about 13 mm in a second of fly time at full drive ([body speed notes](notes/2026-12-10-body-speed.md)), so a room a few centimetres across takes a few seconds of fly time to cross.
+- **Walls (built):** each one-sided or impassable linedef becomes a thin box from floor to ceiling, collinear runs merged, grey at its sector's light level (at least 96 of 255). In the worker, walls stop the head and body; leg-wall contacts are off and walls are slippery, since sticky feet climbed them.
+- **Ceiling (built):** one box over the section.
+- **Floors (to build):** sections stop at the first floor-height change for now. For steps, triangulate each sector (earcut handles holes) and extrude each triangle into a prism down to its floor height; MuJoCo collides meshes by their convex hulls, so non-convex rooms need the triangles.
+- **Look (to build):** Freedoom textures on walls and floors, so the eye sees Doom's lighting and patterns rather than flat grey.
+- **Scale:** 16 Doom units per mm. The fly walks about 13 mm per second of fly time, so MAP01's 13 × 20 mm start room takes a second or two to cross.
 
 ### 3. Things in the level
 
-Positions come from the map's own `THINGS` list, so the level lays out the scene.
+Positions come from the map's own `THINGS` list.
 
-| Doom thing | In the fly's world | Reward to dopamine neurons |
+| Doom thing | In the fly's world | Signal |
 | --- | --- | --- |
-| Medkit / stimpack | A bright pillar with an odor source | Contact: PAM (reward) |
-| Monster | A Freedoom sprite on a card that always faces the fly and slides toward it along a scripted path | Contact: PPL1 (punishment) |
-| Nukage sector | A floor that sends punishment while the fly stands on it | Standing on it: PPL1 |
+| Medkit / stimpack | A bright pillar with an odor source | Contact: reward (score; PAM if learning) |
+| Monster | A dark card that always faces the fly and slides toward it on a scripted path; Freedoom sprites once escape works | Contact: punishment (PPL1 if learning) |
+| Nukage sector | A floor that punishes while the fly stands on it | PPL1 if learning |
 | Player start | Where the fly starts | — |
 
-Monsters are moving cards on purpose: what triggers a fly's escape is a dark shape expanding on its eye, and a card does exactly that.
+A medkit the fly reaches reappears at another of the room's medkit spots, so the room never runs out. T1 showed why: pillars that stay put reward flies that circle near them, and the scoring must not.
 
 ### 4. The Python side
 
-The body side uses `flygym-gymnasium` 1.3.2, which keeps the hybrid turning controller ([body speed notes](notes/2026-12-10-body-speed.md)). Its arenas are MuJoCo models, so a custom arena class that loads `arena.xml` should be enough; check this with the first room. The worker protocol stays the same as `crates/body`: Rust decides, Python steps the physics and returns observations, rewards and contacts.
+`python/body/worker.py` with `--arena arena.xml` (built). The worker protocol stays as in `crates/body`: Rust decides, Python steps the physics and returns position, contacts and both eyes. Odor adds the antennae's readings to each reply.
 
 ### 5. Recording
 
-Three views, recorded per episode and composed into one video:
+Three views, composed into one video:
 
-1. **Chase camera:** behind and above the fly, showing the body in the level.
-2. **Fly's eye:** the ommatidia drawn as a hex mosaic, so viewers see how little a fly actually sees.
-3. **Brain panel:** DNa01/02 left and right, the giant fiber, MDN and central-complex activity over time, with the lesion switchboard showing which cell types are switched off.
+1. **Chase camera** (built): behind and above the fly.
+2. **Fly's eye** (built, as insets): the ommatidia as a hex mosaic.
+3. **Brain panel** (to build): DNa01/02 left and right, the giant fiber, MDN and central-complex activity over time, with the lesion switchboard showing which cell types are off.
 
-The **lesion switchboard** is a list of cell types with on/off toggles. It uses the brain's existing lesion support, is set from the config for recorded runs, and can be toggled live in the viewer.
+The **lesion switchboard** is a list of cell types with on/off toggles, using the brain's existing lesion support; set from the config for recorded runs.
 
-## Speed budget
+## Training in the level
 
-Physics, not the brain, sets the pace. Stock FlyGym runs about 0.3× real time across 16 processes on the desktop, perhaps 1× with the lean stepping loop the speed notes describe, and turning vision on halves a single process's rate ([body speed notes](notes/2026-12-10-body-speed.md)). For the level:
+The old plan trained on simple arenas and only scored in the level. That changes: the untrained steering is too weak to transfer, and a small Doom room is cheap enough to train in.
 
-- **Map size:** one room plus one or two corridors, never a whole level. Every extra collision shape slows each physics step.
-- **Scored runs:** 20 s of fly time per episode. At 0.3× real time, a 128-episode row is about 2.4 h on 16 processes; with the lean loop, under 1 h. A full scoring table (about 20 rows) is an overnight-to-weekend job; drop to 64 episodes per row for lesion rows if needed.
-- **No training in the level.** Stage A and Stage B run in the simple T1 and T2 arenas, where episodes are cheap. The level only scores and films brains trained elsewhere, which also makes it a held-out test.
-- **Film:** recorded from scored episodes, so the video costs no extra simulation; long crossings are shown as time-lapse.
-
-## Scoring
-
-The level is scored like health gathering, with the same table format as [notes/2026-12-10-doom-baselines.md](notes/2026-12-10-doom-baselines.md):
-
-- **Metrics:** medkits collected, time survived (not caught by a monster, not stuck), time on nukage.
-- **Conditions:** real graph; random drive; walking straight; 10 control graphs (5 random, 5 type-shuffle); mirrored eyes; each lesion in the table above.
-- **Seeds:** fixed episode seeds (start jitter, monster timing), the same for every row.
-- **Held out:** a second map section, never used for tuning, for final scoring.
+- **Method:** evolution strategies over the brain's per-type gains plus the drive's `base` and `k`, as in Stage A of the Doom phase (which raised health gathering from 6.05 to 20.8 medkits per episode).
+- **Task:** medkits reached per episode in the room, 10 s of fly time per episode.
+- **Cost:** a 32-episode evaluation takes about 10 minutes on 16 processes, so a generation of 16 candidates scored on 8 episodes each is about 40 minutes. Expect a night per graph for a first result.
+- **Fair controls:** the same budget and the same episode seeds for the real graph and for at least 2 control graphs (1 rewired, 1 shuffled), then all 10 controls for the final table if the first ones are clear.
+- **Held out:** a second room, never used for training or tuning, for final scoring. If the trained brain only works in the room it trained in, say so.
 
 ## Milestones
 
-This is milestone 3.5 of the body plan, after T1 works untrained. Don't start a step until the gate before it passes.
+Don't start a step until the gate before it passes.
 
-1. **WAD parser and MJCF export.** `crates/wad` and `crates/arena`, tested on a hand-made map, then one Freedoom room.
-    - *Gate: the room loads in MuJoCo, and the fly stands, walks and collides with walls properly.*
-2. **Medkits only.** Pillars with odor in that room.
-    - *Gate: real graph beats random drive and the controls; mirror test passes.*
-3. **Dead end and monster.** One dead-end corridor, one scripted monster.
-    - *Gate: MDN and giant-fiber lesions each break their behavior.*
-4. **Map section and video.** One room plus one or two corridors; three-view recording; switchboard.
-    - *Gate: scored table for every condition; one video with real wiring and one with a control.*
+1. **WAD parser and one room.** Done, except head-on collisions (handled in step 3).
+    - *Gate: the room loads in MuJoCo, and the fly stands, walks and is stopped by walls.*
+2. **Medkits in the room, trained.** Medkit pillars from `items.json`, respawning; score the untrained graph, random drive, walking straight, and the mirror test first, then train.
+    - Odor: add the antennae (FlyGym's odor arena) if vision alone plateaus.
+    - *Gate: the trained real graph beats the controls trained with the same budget, and mirroring its eyes hurts it; also in the held-out room.*
+3. **Dead end and monster.** One dead-end corridor and one scripted dark card.
+    - Backing up: MDN in the readout, as a negative drive on both sides (FlyGym's CPGs walk backward with negative drives). This also answers the head-on tip-over.
+    - Escape: the giant fiber in the readout. FlyGym has no jump, so the escape is a fast turn-and-run first; a scripted takeoff motion later if time allows, labelled as scripted.
+    - *Gate: silencing MDN and silencing the giant fiber each break their behavior, and the controls don't show them.*
+4. **Optional: learning from reward and punishment.** Dopamine learning on Kenyon cell → MBON synapses (see SuperFly64 below), with medkits as PAM reward and the monster and nukage as PPL1 punishment.
+    - *Gate: with learning on, the fly avoids nukage or the monster sooner over an episode; frozen and mushroom-body-removed brains don't.*
+5. **Map section and film.** One room plus one or two corridors with steps; textures; three-view recording; switchboard.
+    - *Gate: a scored table for every condition; one video with the real wiring and one with a control, from the same seeds.*
+
+## What comes from the body plan
+
+| Body plan step | Used here |
+| --- | --- |
+| 1. Body bridge | Yes (done) |
+| 2. Real eye | Yes (done) |
+| 3. Untrained T1 | Done; its lessons carry over (warm-up, respawning targets, the fixed-pillar sign check). Its gate no longer blocks this plan |
+| 4. Stage A training | Yes, but in the level (milestone 2) instead of on T1 |
+| 5. Odor and Stage B learning | Odor if needed in milestone 2; learning is milestone 4, optional |
+| 6. Looming and escape | Yes (milestone 3) |
+| 7. Held-out task T4, broad lesion study, write-up | No. The film's scored table, lesions and held-out room take their place |
+| 0. Doom Stage A on pixels | Finished; not needed |
+
+## Scoring
+
+The same table format as [notes/2026-12-10-doom-baselines.md](notes/2026-12-10-doom-baselines.md):
+
+- **Metrics:** medkits reached, time survived (not caught, not stuck, not tipped over), time on nukage.
+- **Conditions:** real graph, trained and untrained; random drive; walking straight; the control graphs (5 rewired, 5 type-shuffled), trained with the same budget; mirrored eyes; each lesion in the film table.
+- **Seeds:** fixed episode seeds (start jitter, medkit respawns, monster timing), the same for every row.
+- **Held out:** the second room.
+
+## Speed budget
+
+Physics sets the pace: 16 flies run at 0.74× real time with vision on ([speed notes](notes/2026-12-10-body-speed.md)), one fly at about 3.4 decisions per second.
+
+- **Map size:** one room for training; one room plus one or two corridors for the film. Every extra collision shape slows each step.
+- **Scored rows:** 32 episodes of 10 s take about 10 minutes; a full table of about 20 rows at 64 episodes is under 7 hours.
+- **Training:** about a night per graph (see Training in the level). Never two heavy runs at once on the desktop (16 GB of RAM); a many-core cloud machine is the fallback if this is too slow.
+- **Film:** recorded from scored episodes, at 20 frames per second of fly time.
 
 ## Risks
 
 | Risk | Early sign | Fallback |
 | --- | --- | --- |
-| Simulation too slow | A scoring row takes more than a night | The lean stepping loop first; then fewer episodes per lesion row, 100 ms decisions, or a many-core cloud machine (every process is independent) |
-| Too many collision shapes | MuJoCo step time grows with the map | Merge walls along straight runs; drop geometry the fly never reaches |
-| Doom lighting too dark for the eye | Photoreceptor activity barely changes in dark sectors | Raise the minimum sector brightness; keep medkits bright, as on the Doom frames |
-| The fly climbs walls oddly | It walks up walls or onto ceilings | Ceilings everywhere; less adhesion on wall surfaces |
-| Monster sprites read as walls | No looming response | Plain dark discs first, sprites once escape works |
+| Training doesn't separate real wiring from controls | Trained controls score like the trained real graph | Report it honestly; try odor as a second input, or a readout from the central complex instead of only DNa01/02 |
+| The task rewards circling, as T1 did | Controls that turn hard score well | Respawning medkits, score per new medkit, the fixed-pillar sign check alongside every row |
+| Eye-column orientation wrong | Steering sign flips between eyes, or mirroring changes nothing | Check the FlyWire column axes against FlyGym's eye with a pillar sweep |
+| Simulation too slow | A scoring row takes more than a night | 100 ms decisions, fewer episodes per lesion row, a cloud machine |
+| The fly tips over at walls | Flipped decisions when it meets a wall head-on | MDN backing (milestone 3); a stronger stumbling reflex |
+| Doom lighting too dark for the eye | Photoreceptors barely change in dark sectors | Raise the minimum sector brightness; keep medkits bright |
+| Monster cards read as walls | No looming response | Plain dark discs first, sprites once escape works |
+| No jump in FlyGym | — | Turn-and-run escape; a scripted takeoff, labelled as scripted |
+
+## Related work: SuperFly64
+
+[SuperFly64](https://github.com/Hectorfranco123/SuperFly64) (Sanchez Perez and Franco, 2026) has FlyWire's mushroom body (about 5,600 neurons) learn Peach's Secret Slide in Super Mario 64 through dopamine reward and punishment.
+
+- **What we take, as an idea:** its three-factor rule on Kenyon cell → MBON synapses: a Kenyon cell eligibility trace over 1–2 s, times the MBON's activity, times dopamine, with PAM neurons for reward and PPL1 for punishment. Updates are relative to each synapse's original strength, weights drift slowly back toward it, and dopamine counts only as a burst above its recent level. Its notes on what failed (for example, absolute updates driving synapses to 0 or 1 within a second) are worth reading before milestone 4.
+- **What we don't take:** its code. It is GPL-3.0 and FlyPlay is MIT or Apache-2.0, and its README asks for on-screen and spoken credit in any video that uses the code. The rule is reimplemented in `crates/brain`; we cite the project as related work.
+- **How it differs:** the game gives its brain the angle to the next coin, encoded by hand-made direction cells, and the steering direction is a vote of those cells. In FlyPlay the direction comes from the compound eyes through the connectome to DNa01/02. It also has no control graphs.
 
 ## Honesty notes for the write-up
 
-- The legs come from FlyGym's CPG controller, not the connectome; the brain sends steering and the escape and backward-walking commands.
+- The legs come from FlyGym's CPG controller, not the connectome; the brain sends steering, backing and escape commands.
+- The brain is trained (evolution strategies over gains), and so are the controls, with the same budget. The untrained real graph did not steer to pillars better than all controls.
 - Monsters move on scripted paths; the level and its things are designed. The brain decides; the scene is built.
 - Each behavior in the film comes with its score against controls and its lesion clip, not just the best take.
 
 ## Attribution
 
-Credit Freedoom for the level and textures (BSD-style license), alongside NeuroMechFly v2 and FlyGym, FlyWire, and the citations in [data.md](data.md) and [body-plan.md](body-plan.md).
+Credit Freedoom for the level and textures (BSD-style license), alongside NeuroMechFly v2 and FlyGym, FlyWire, SuperFly64 for the learning rule's design, and the citations in [data.md](data.md) and [body-plan.md](body-plan.md).

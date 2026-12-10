@@ -1,5 +1,7 @@
 # FlyPlay: body plan
 
+> **Focus moved to the Doom demo (2026-12-10).** [doom-level-plan.md](doom-level-plan.md) is now the main plan, and it takes from this one only the steps it needs: milestones 1–2 are done, milestone 3 (untrained T1) ran and failed its gate ([notes](notes/2026-12-10-body-t1.md)), and training moves into the Doom level. Milestone 7's held-out task and broad write-up are dropped. This plan stays as the design record for the body.
+
 The connectome stops playing games through buttons and drives a simulated fly body instead: NeuroMechFly v2 through FlyGym, seeing through its compound eyes and walking on its legs. Doom stays the main game until Stage A on health gathering is done, and Snake stays the regression check. Everything in [design.md](design.md) and [doom-plan.md](doom-plan.md) still holds: the connectome crate, the rate model, evolution then dopamine learning, and every claim tested against controls.
 
 ## What carries over

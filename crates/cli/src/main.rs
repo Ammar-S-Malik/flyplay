@@ -1,0 +1,127 @@
+//! `flyplay`: build graphs, check the simulator, and play Snake.
+
+use std::path::PathBuf;
+use std::time::Instant;
+
+use anyhow::{bail, Result};
+use clap::{Parser, Subcommand, ValueEnum};
+use flyplay_brain::{Brain, BrainConfig, Params};
+use flyplay_connectome::{controls, flywire, synth};
+
+#[derive(Parser)]
+#[command(version, about = "The FlyWire connectome plays Snake")]
+struct Cli {
+    #[command(subcommand)]
+    cmd: Cmd,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// Convert FlyWire Codex CSVs into a binary graph.
+    Import {
+        /// Directory holding neurons, classification and connections (.csv or .csv.gz).
+        #[arg(long, default_value = "data/flywire")]
+        dir: PathBuf,
+        #[arg(long, default_value = "data/flywire.bin")]
+        out: PathBuf,
+        /// Minimum synapses per neuron pair.
+        #[arg(long, default_value_t = 5)]
+        min_syn: u32,
+        /// Sign for dopamine, serotonin, octopamine and unknown transmitters.
+        #[arg(long, default_value_t = 1.0, allow_hyphen_values = true)]
+        modulatory_sign: f32,
+    },
+    /// Write a synthetic graph for smoke tests (says nothing about the fly).
+    Synth {
+        #[arg(long, default_value_t = 20_000)]
+        neurons: usize,
+        #[arg(long, default_value_t = 20)]
+        fan_in: usize,
+        #[arg(long, default_value_t = 0)]
+        seed: u64,
+        #[arg(long, default_value = "data/synth.bin")]
+        out: PathBuf,
+    },
+    /// Build a control graph from a real one.
+    Control {
+        #[arg(long)]
+        graph: PathBuf,
+        #[arg(long, value_enum)]
+        kind: ControlKind,
+        #[arg(long, default_value_t = 0)]
+        seed: u64,
+        #[arg(long)]
+        out: PathBuf,
+    },
+    /// Print graph size and time one simulation step at several batch sizes.
+    Stats {
+        #[arg(long)]
+        graph: PathBuf,
+        /// Comma-separated batch sizes to time.
+        #[arg(long, default_value = "1,16,64", value_delimiter = ',')]
+        batch: Vec<usize>,
+        #[arg(long, default_value_t = 20)]
+        steps: usize,
+    },
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum ControlKind {
+    /// Same in/out degree and signs, wiring random.
+    Random,
+    /// Edges re-dealt within each (pre type, post type) block.
+    TypeShuffle,
+}
+
+fn main() -> Result<()> {
+    match Cli::parse().cmd {
+        Cmd::Import { dir, out, min_syn, modulatory_sign } => {
+            let t = Instant::now();
+            let c = flywire::import_dir(&dir, &flywire::ImportOptions { min_syn, modulatory_sign })?;
+            flyplay_connectome::save(&c, &out)?;
+            println!("{}\nwrote {} in {:.1}s", c.summary(), out.display(), t.elapsed().as_secs_f32());
+        }
+        Cmd::Synth { neurons, fan_in, seed, out } => {
+            let c = synth::synthetic(&synth::SynthOptions { neurons, fan_in, seed });
+            flyplay_connectome::save(&c, &out)?;
+            println!("{}\nwrote {}", c.summary(), out.display());
+        }
+        Cmd::Control { graph, kind, seed, out } => {
+            let c = flyplay_connectome::load(&graph)?;
+            let t = Instant::now();
+            let ctl = match kind {
+                ControlKind::Random => controls::degree_matched_random(&c, seed),
+                ControlKind::TypeShuffle => controls::cell_type_shuffle(&c, seed),
+            };
+            flyplay_connectome::save(&ctl, &out)?;
+            println!("{}\nwrote {} in {:.1}s", ctl.summary(), out.display(), t.elapsed().as_secs_f32());
+        }
+        Cmd::Stats { graph, batch, steps } => stats(&graph, &batch, steps)?,
+    }
+    Ok(())
+}
+
+fn stats(graph: &PathBuf, batches: &[usize], steps: usize) -> Result<()> {
+    let t = Instant::now();
+    let c = flyplay_connectome::load(graph)?;
+    println!("{}\nloaded in {:.2}s\n", c.summary(), t.elapsed().as_secs_f32());
+    if steps == 0 {
+        bail!("--steps must be at least 1");
+    }
+    let cfg = BrainConfig::default();
+    println!("{:>6} {:>12} {:>16} {:>14}", "batch", "ms/step", "ms/step/brain", "edges/s");
+    for &b in batches {
+        let mut brain = Brain::new(&c, cfg.clone(), b);
+        let p = Params::uniform(c.n_cell_types(), b, &cfg);
+        brain.ext.iter_mut().step_by(7).for_each(|e| *e = 0.5); // some input so rates are not all zero
+        brain.step(&p); // warm up
+        let t = Instant::now();
+        for _ in 0..steps {
+            brain.step(&p);
+        }
+        let ms = t.elapsed().as_secs_f64() * 1e3 / steps as f64;
+        let eps = c.csr.nnz() as f64 * b as f64 / (ms / 1e3);
+        println!("{b:>6} {ms:>12.3} {:>16.4} {eps:>14.3e}", ms / b as f64);
+    }
+    Ok(())
+}

@@ -21,7 +21,19 @@ fn image_side(cfg: &Config) -> usize {
 }
 
 /// `n` games of whichever game the config names; Snake games play `layouts`.
+/// Proportional steering needs both halves: a graded readout and a game that turns by degrees.
+pub fn check_steering(cfg: &Config) -> Result<()> {
+    if let Some(d) = &cfg.doom {
+        ensure!(
+            (d.turn_degrees > 0.0) == (cfg.readout.proportional > 0.0),
+            "proportional steering needs both [doom] turn_degrees and [readout] proportional above 0"
+        );
+    }
+    Ok(())
+}
+
 pub fn make_env(cfg: &Config, layouts: &[u32], n: usize) -> Result<Box<dyn Env>> {
+    check_steering(cfg)?;
     Ok(match &cfg.doom {
         Some(d) => Box::new(DoomEnv::new(d, n)?),
         None => Box::new(SnakeEnv::new(cfg.game.clone(), cfg.view.clone(), layouts.to_vec(), n)),

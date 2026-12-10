@@ -15,7 +15,7 @@ use flyplay_doom::DoomEnv;
 use flyplay_train::play_brain_seeds;
 
 use crate::config::Config;
-use crate::play::{build_agent, set_gains};
+use crate::play::{build_agent, check_steering, set_gains};
 
 pub struct WatchArgs<'a> {
     pub graph: Option<&'a Path>,
@@ -30,6 +30,7 @@ pub struct WatchArgs<'a> {
 pub fn watch(cfg: &Config, a: &WatchArgs) -> Result<()> {
     let Some(base) = &cfg.doom else { bail!("watch needs a [doom] section in the config") };
     ensure!(a.live || a.record.is_some(), "give --live, --record <folder>, or both");
+    check_steering(cfg)?;
     let mut agent = build_agent(cfg, 1, a.graph)?;
     if let Some(p) = a.gains {
         set_gains(&mut agent, cfg, a.graph, p)?;

@@ -33,9 +33,14 @@ import vizdoom as vzd
 LUMA = np.array([0.2126, 0.7152, 0.0722], dtype=np.float32)
 
 
-def make_game(scenario: str, seed: int, res: str = "160x120", color: bool = False, visible: bool = False) -> vzd.DoomGame:
+def make_game(
+    scenario: str, seed: int, res: str = "160x120", color: bool = False, visible: bool = False, delta: bool = False
+) -> vzd.DoomGame:
     game = vzd.DoomGame()
     game.load_config(os.path.join(vzd.scenarios_path, f"{scenario}.cfg"))
+    if delta:
+        # Exact turning, in degrees per tic (positive turns right), for proportional steering.
+        game.add_available_button(vzd.Button.TURN_LEFT_RIGHT_DELTA, 180)
     game.set_screen_resolution(getattr(vzd.ScreenResolution, f"RES_{res.upper()}"))
     game.set_screen_format(vzd.ScreenFormat.RGB24 if color else vzd.ScreenFormat.GRAY8)
     game.set_window_visible(visible)
@@ -125,20 +130,29 @@ class Recorder:
         self.eyes.close()
 
 
-def actions(game: vzd.DoomGame, forward: bool) -> dict:
-    """Button vectors for turns -1, 0 and 1."""
+def actions(game: vzd.DoomGame, forward: bool, turn_degrees: float = 0.0):
+    """A function from a turn (negative left, positive right) to a button vector.
+
+    With `turn_degrees` 0, any left turn presses TURN_LEFT and any right turn TURN_RIGHT.
+    Above 0, a turn of strength t (up to 127) turns t / 127 x turn_degrees per tic.
+    """
     buttons = list(game.get_available_buttons())
 
-    def press(*names):
-        v = [0] * len(buttons)
+    def press(*names, delta: float = 0.0):
+        v = [0.0] * len(buttons)
         for n in names:
             b = getattr(vzd.Button, n)
             if b in buttons:
                 v[buttons.index(b)] = 1
+        if delta:
+            v[buttons.index(vzd.Button.TURN_LEFT_RIGHT_DELTA)] = delta
         return v
 
     fwd = ("MOVE_FORWARD",) if forward else ()
-    return {-1: press("TURN_LEFT", *fwd), 0: press(*fwd), 1: press("TURN_RIGHT", *fwd)}
+    if turn_degrees > 0:
+        return lambda t: press(*fwd, delta=max(-127, min(127, t)) / 127 * turn_degrees)
+    table = {-1: press("TURN_LEFT", *fwd), 0: press(*fwd), 1: press("TURN_RIGHT", *fwd)}
+    return lambda t: table[(t > 0) - (t < 0)]
 
 
 def main() -> None:
@@ -154,6 +168,7 @@ def main() -> None:
     p.add_argument("--color", action="store_true", help="render in colour (the fly sees it in grey)")
     p.add_argument("--visible", action="store_true", help="show the game window")
     p.add_argument("--realtime", action="store_true", help="pace the game at 35 tics per second")
+    p.add_argument("--turn-degrees", type=float, default=0.0, help="proportional turning: degrees per tic at full strength")
     p.add_argument("--record", help="folder to record game 0 into: game.mp4 (every tic), tics.csv, eye.bin")
     a = p.parse_args()
 
@@ -166,8 +181,8 @@ def main() -> None:
         ctypes.WinDLL("winmm").timeBeginPeriod(1)
 
     inp, out = sys.stdin.buffer, sys.stdout.buffer
-    games = [make_game(a.scenario, i, a.res, a.color, a.visible) for i in range(a.games)]
-    acts = actions(games[0], a.forward)
+    games = [make_game(a.scenario, i, a.res, a.color, a.visible, a.turn_degrees > 0) for i in range(a.games)]
+    acts = actions(games[0], a.forward, a.turn_degrees)
     blank = bytes(a.side * a.side)
     health = vzd.GameVariable.HEALTH
 
@@ -223,7 +238,7 @@ def main() -> None:
                     out.write(struct.pack("<fB", 0.0, 4) + blank)
                     continue
                 before = g.get_game_variable(health)
-                reward = act(g, acts[max(-1, min(1, t))], k == 0)
+                reward = act(g, acts(t), k == 0)
                 done = g.is_episode_finished()
                 flags = 0
                 if not done and g.get_game_variable(health) > before:

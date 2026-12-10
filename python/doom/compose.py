@@ -94,7 +94,8 @@ def main() -> None:
         # Steering: left-minus-right descending neurons, after the running baseline.
         r = brain.get(d)
         s = float(r["signal"]) if r else 0.0
-        turn = int(r["turn"]) if r else 0
+        strength = int(r["turn"]) if r else 0
+        turn = (strength > 0) - (strength < 0)
         g.text((px, 372), "Steering neurons (DNa01 / DNa02)", font=f_label, fill=FG)
         bx0, bx1, by0, by1 = px, px + 360, 404, 436
         mid = (bx0 + bx1) // 2

@@ -32,6 +32,10 @@ pub struct DoomConfig {
     pub forward: bool,
     /// Flip images left to right: a control for whether steering follows what the fly sees.
     pub mirror: bool,
+    /// Proportional turning when above 0: degrees per tic at full turn strength (Doom's
+    /// own fast turn is about 3.5). Needs a proportional readout. `0` uses the plain
+    /// turn buttons, which also accelerate while held.
+    pub turn_degrees: f32,
     /// Render resolution, such as `160x120` (training) or `640x480` (demos). The fly's image is
     /// always squashed to `side` × `side` grey.
     pub resolution: String,
@@ -57,6 +61,7 @@ impl Default for DoomConfig {
             side: 32,
             forward: true,
             mirror: false,
+            turn_degrees: 0.0,
             resolution: "160x120".into(),
             color: false,
             visible: false,
@@ -112,6 +117,7 @@ impl DoomEnv {
                 .args(cfg.forward.then_some("--forward"))
                 .args(cfg.mirror.then_some("--mirror"))
                 .args(["--res", &cfg.resolution])
+                .args(["--turn-degrees", &cfg.turn_degrees.to_string()])
                 .args(cfg.color.then_some("--color"))
                 .args(cfg.visible.then_some("--visible"))
                 .args(cfg.realtime.then_some("--realtime"))

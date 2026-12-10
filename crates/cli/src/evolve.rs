@@ -33,7 +33,10 @@ pub fn evolve(cfg: &Config, graph: Option<&Path>, generations: u32, out: &Path, 
     std::fs::create_dir_all(out).with_context(|| format!("creating {}", out.display()))?;
     let log_path = out.join("log.csv");
     let mut log = OpenOptions::new().create(true).truncate(true).write(true).open(&log_path)?;
-    writeln!(log, "generation,mean_food,best_food,mean_ticks,step_rms,seconds,val_food,val_food_ci,val_ticks")?;
+    writeln!(
+        log,
+        "generation,cap,mean_food,best_food,mean_ticks,step_rms,seconds,val_food,val_food_ci,val_ticks,val_survived"
+    )?;
 
     let c = &cfg.es;
     println!(
@@ -53,24 +56,32 @@ pub fn evolve(cfg: &Config, graph: Option<&Path>, generations: u32, out: &Path, 
         "gen", "mean", "best", "ticks", "step", "secs"
     );
 
+    if c.max_ticks_final > c.max_ticks {
+        println!(
+            "training episode cap grows from {} to {} decisions over {} generations; fitness = medkits + {} × decisions alive
+",
+            c.max_ticks, c.max_ticks_final, c.ramp_generations, c.survival_weight
+        );
+    }
     let mut best = f64::NEG_INFINITY;
-    let mut validate = |es: &Es, agent: &mut Agent, env: &mut dyn Env, gen: u32| -> Result<(f64, f64, f64)> {
+    let mut validate = |es: &Es, agent: &mut Agent, env: &mut dyn Env, gen: u32| -> Result<(f64, f64, f64, usize)> {
         let gains = es.gains();
         let eps = evaluate(agent, env, &gains, c.validate_episodes, cfg.run.max_ticks);
         let (food, ci) = mean_ci(&eps.iter().map(|e| e.food as f64).collect::<Vec<_>>());
         let (ticks, _) = mean_ci(&eps.iter().map(|e| e.ticks as f64).collect::<Vec<_>>());
+        let survived = eps.iter().filter(|e| !e.died).count();
         save_gains(&out.join("gains.tsv"), &types, &gains)?;
         if food > best {
             best = food;
             save_gains(&out.join("best.tsv"), &types, &gains)?;
         }
         println!("     after generation {gen}: {}", summarize(&eps));
-        Ok((food, ci, ticks))
+        Ok((food, ci, ticks, survived))
     };
 
     let t0 = Instant::now();
-    let (f, ci, tk) = validate(&es, &mut agent, &mut *env, 0)?;
-    writeln!(log, "0,,,,,{:.1},{f:.3},{ci:.3},{tk:.1}", t0.elapsed().as_secs_f32())?;
+    let (f, ci, tk, sv) = validate(&es, &mut agent, &mut *env, 0)?;
+    writeln!(log, "0,,,,,,{:.1},{f:.3},{ci:.3},{tk:.1},{sv}", t0.elapsed().as_secs_f32())?;
     for gen in 1..=generations {
         let t = Instant::now();
         let s = es.generation(&mut agent, &mut *env, gen);
@@ -80,15 +91,19 @@ pub fn evolve(cfg: &Config, graph: Option<&Path>, generations: u32, out: &Path, 
             s.mean_food, s.best_food, s.mean_ticks, s.step_rms
         );
         let val = if gen.is_multiple_of(c.validate_every.max(1)) || gen == generations {
-            let (f, ci, tk) = validate(&es, &mut agent, &mut *env, gen)?;
-            format!("{f:.3},{ci:.3},{tk:.1}")
+            let (f, ci, tk, sv) = validate(&es, &mut agent, &mut *env, gen)?;
+            format!("{f:.3},{ci:.3},{tk:.1},{sv}")
         } else {
-            ",,".into()
+            ",,,".into()
         };
         writeln!(
             log,
-            "{gen},{:.4},{:.4},{:.2},{:.6},{secs:.1},{val}",
-            s.mean_food, s.best_food, s.mean_ticks, s.step_rms
+            "{gen},{},{:.4},{:.4},{:.2},{:.6},{secs:.1},{val}",
+            c.cap(gen),
+            s.mean_food,
+            s.best_food,
+            s.mean_ticks,
+            s.step_rms
         )?;
         log.flush()?;
     }

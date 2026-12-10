@@ -29,12 +29,31 @@ pub struct EsConfig {
     pub episodes: u32,
     /// Decisions per training episode; short to keep generations quick.
     pub max_ticks: u32,
+    /// If above `max_ticks`, the training episode cap grows linearly to this over
+    /// `ramp_generations`, so later generations practise surviving whole episodes.
+    pub max_ticks_final: u32,
+    pub ramp_generations: u32,
+    /// Fitness is medkits plus this times decisions survived. The default only breaks
+    /// ties; about 0.04 counts 25 decisions alive (what one medkit buys) as one medkit.
+    pub survival_weight: f32,
     /// Validate the current centre every this many generations.
     pub validate_every: u32,
     /// Validation episodes: seeds 0, 1, 2, ..., the same episodes as the baselines.
     pub validate_episodes: usize,
-    /// Seeds the noise. Training episode seeds start at `TRAIN_SEEDS`, away from validation.
+    /// Seeds the noise and the training episodes, which start at `TRAIN_SEEDS + seed × 100,000`,
+    /// away from validation.
     pub seed: u64,
+}
+
+impl EsConfig {
+    /// The training episode cap in generation `gen` (counted from 1).
+    pub fn cap(&self, gen: u32) -> u32 {
+        if self.max_ticks_final <= self.max_ticks || self.ramp_generations == 0 {
+            return self.max_ticks;
+        }
+        let f = (gen.saturating_sub(1) as f32 / self.ramp_generations as f32).min(1.0);
+        self.max_ticks + ((self.max_ticks_final - self.max_ticks) as f32 * f).round() as u32
+    }
 }
 
 impl Default for EsConfig {
@@ -44,6 +63,9 @@ impl Default for EsConfig {
             lr: 0.02,
             episodes: 2,
             max_ticks: 200,
+            max_ticks_final: 0,
+            ramp_generations: 0,
+            survival_weight: 1e-3,
             validate_every: 5,
             validate_episodes: 32,
             seed: 0,
@@ -154,12 +176,11 @@ impl Es {
         }
         let (mut food, mut fitness, mut ticks) = (vec![0.0f64; pop], vec![0.0f64; pop], 0.0f64);
         for e in 0..self.cfg.episodes {
-            let seed = TRAIN_SEEDS + gen as u64 * self.cfg.episodes as u64 + e as u64;
-            let eps = play_brain_seeds(agent, env, &vec![seed; pop], self.cfg.max_ticks, |_| {});
+            let seed = TRAIN_SEEDS + self.cfg.seed * 100_000 + gen as u64 * self.cfg.episodes as u64 + e as u64;
+            let eps = play_brain_seeds(agent, env, &vec![seed; pop], self.cfg.cap(gen), |_| {});
             for (b, s) in eps.iter().enumerate() {
                 food[b] += s.food as f64;
-                // Medkits first; survival only breaks ties.
-                fitness[b] += s.food as f64 + 1e-3 * s.ticks as f64;
+                fitness[b] += s.food as f64 + self.cfg.survival_weight as f64 * s.ticks as f64;
                 ticks += s.ticks as f64;
             }
         }
@@ -253,6 +274,13 @@ pub fn load_gains(path: &Path, types: &[String], default: f32) -> std::io::Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn episode_cap_grows_to_its_final_value() {
+        let c = EsConfig { max_ticks: 200, max_ticks_final: 500, ramp_generations: 10, ..EsConfig::default() };
+        assert_eq!((c.cap(1), c.cap(6), c.cap(11), c.cap(50)), (200, 350, 500, 500));
+        assert_eq!(EsConfig::default().cap(30), 200);
+    }
 
     #[test]
     fn ranks_are_centred_and_share_ties() {

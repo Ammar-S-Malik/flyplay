@@ -46,6 +46,10 @@ pub struct StkConfig {
     /// Set from the readout: turns are proportional (±127) rather than plain (±1).
     #[serde(skip)]
     pub proportional: bool,
+    /// Record game 0's latest episode into this folder (run.json, eye.bin) for
+    /// `python/stk/replay.py`.
+    #[serde(skip)]
+    pub record: Option<PathBuf>,
 }
 
 impl Default for StkConfig {
@@ -64,6 +68,7 @@ impl Default for StkConfig {
             stall: 5.0,
             jitter: 5,
             proportional: false,
+            record: None,
         }
     }
 }
@@ -110,7 +115,7 @@ impl StkEnv {
         );
         ensure!(cfg.worker.exists(), "no worker script at {}", cfg.worker.display());
         let mut workers = Vec::with_capacity(n);
-        for _ in 0..n {
+        for b in 0..n {
             let mut child = Command::new(&cfg.python)
                 .arg(&cfg.worker)
                 .args(["--tracks", &cfg.tracks.join(",")])
@@ -120,6 +125,12 @@ impl StkEnv {
                 .args(["--stall", &cfg.stall.to_string()])
                 .args(["--jitter", &cfg.jitter.to_string()])
                 .args(cfg.mirror.then_some("--mirror"))
+                .args(
+                    cfg.record
+                        .iter()
+                        .filter(|_| b == 0)
+                        .flat_map(|p| [std::ffi::OsStr::new("--record"), p.as_os_str()]),
+                )
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::inherit())

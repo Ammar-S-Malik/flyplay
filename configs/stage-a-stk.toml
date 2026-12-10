@@ -1,0 +1,59 @@
+# Stage A on SuperTuxKart: evolve per-cell-type gains, starting from the untrained fly
+# (gain 4, change-based readout, as configs/stk.toml). Fitness is metres of new progress
+# (reported as "food"/"medkits" by evolve). Run with `flyplay evolve --out <folder>`.
+# Needs the Python side: `uv sync` in python/, plus on Windows SuperTuxKart's DLL pack in
+# data/stk/dlls (see python/stk/game.py).
+
+[graph]
+path = "data/flywire.bin"
+lesion_types = []
+
+[brain]
+steps_per_tick = 10
+gain = 4.0
+normalize_input = true
+
+[vision]
+input_types = ["R7", "R8", "R1-6"]
+
+[readout]
+steering_types = ["DNa01", "DNa02"]
+# Turn on changes in the left-right difference over a 5-tick running baseline.
+threshold = 0.0003
+baseline_ticks = 5.0
+ipsilateral = true
+
+[stk]
+# Candidate split from the plan; fix it after the untrained rows, before Stage A.
+tracks = ["lighthouse", "zengarden", "hacienda"]
+held_out = ["cornfield_crossing", "snowmountain"]
+# Game seconds per decision.
+step = 0.1
+size = "128x96"
+side = 32
+# Steering for a plain left or right turn (full lock is 1).
+steer = 0.5
+# An episode ends after this many game seconds without new progress.
+stall = 5.0
+# Decisions of seeded random steering after the countdown.
+jitter = 5
+
+[run]
+# The population: one brain and one race per batch member, all sharing the weight matrix. Even.
+batch = 32
+# Validation races are 60 s at 0.1 s per decision.
+max_ticks = 600
+seed = 0
+
+[es]
+# Noise in log-gain: each cell type's gain tried about 10% up or down.
+sigma = 0.1
+lr = 0.02
+# Every member races the same 2 episodes per generation (training seeds from 1,000,000, so
+# the tracks rotate), capped at 200 decisions (20 s).
+episodes = 2
+max_ticks = 200
+# Validate the centre on the baseline episodes (seeds 0..31, full 60 s).
+validate_every = 5
+validate_episodes = 32
+seed = 0

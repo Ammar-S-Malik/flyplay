@@ -17,11 +17,17 @@ An episode starts after the start countdown (the kart can't move during it) and 
 decisions of seeded random steering, so the fly can't memorise one run. Progress is the kart's
 distance along the track, counted only past the best so far, so circling or reversing earns
 nothing. The episode ends after `--stall` seconds of game time without new progress.
+
+With `--record <folder>`, the worker saves its latest episode for `python/stk/replay.py`:
+run.json (track, seed, settings, and per decision the steering, kart position, progress,
+speed and on-road flag; jitter decisions included) and eye.bin (the fly's side*side image
+before each of its decisions).
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import struct
 import sys
@@ -43,6 +49,7 @@ def main() -> None:
     p.add_argument("--mirror", action="store_true", help="flip the image left to right")
     p.add_argument("--stall", type=float, default=5.0, help="game seconds without new progress that end an episode")
     p.add_argument("--jitter", type=int, default=5, help="random-steering decisions after the countdown")
+    p.add_argument("--record", help="save the latest episode into this folder, for replay.py")
     a = p.parse_args()
 
     # The engine prints to stdout from C++; keep the real stdout for the protocol and send
@@ -70,6 +77,30 @@ def main() -> None:
     best = 0.0
     since_best = 0
     over = True
+    rec: dict | None = None  # the episode being recorded
+    eyes: list[bytes] = []
+
+    def save() -> None:
+        if a.record and rec is not None:
+            os.makedirs(a.record, exist_ok=True)
+            with open(os.path.join(a.record, "run.json"), "w") as f:
+                json.dump(rec, f)
+            with open(os.path.join(a.record, "eye.bin"), "wb") as f:
+                f.write(b"".join(eyes))
+
+    def note(kind: str, steer: float) -> None:
+        if rec is not None:
+            k = world.karts[0]
+            rec["decisions"].append(
+                {
+                    "kind": kind,
+                    "steer": steer,
+                    "location": [float(v) for v in k.location],
+                    "progress": progress(),
+                    "speed": float(k.speed),
+                    "on_road": bool(k.is_on_road),
+                }
+            )
 
     def progress() -> float:
         """Metres along the track from the start line. Before the kart first crosses the line it
@@ -84,7 +115,8 @@ def main() -> None:
         return game.squash(frame, a.side).tobytes()
 
     def start(seed: int) -> None:
-        nonlocal race, length, best, since_best, over
+        nonlocal race, length, best, since_best, over, rec
+        save()
         if race is not None:
             race.stop()
             race = None
@@ -102,9 +134,16 @@ def main() -> None:
         while world.time <= 0:
             race.step(pystk2.Action())
             world.update()
+        if a.record:
+            rec = {"track": config.track, "seed": seed, "race_seed": config.seed, "step": a.step,
+                   "size": a.size, "side": a.side, "mirror": a.mirror, "length": length, "decisions": []}
+            eyes.clear()
         rng = np.random.default_rng(seed)
         for _ in range(a.jitter):
-            race.step(pystk2.Action(steer=float(rng.uniform(-1, 1)), acceleration=1.0))
+            steer = float(rng.uniform(-1, 1))
+            race.step(pystk2.Action(steer=steer, acceleration=1.0))
+            world.update()
+            note("jitter", steer)
         world.update()
         best, since_best, over = progress(), 0, False
 
@@ -121,14 +160,19 @@ def main() -> None:
         if op == b"R":
             (seed,) = struct.unpack("<Q", read(8))
             start(seed)
-            out.write(struct.pack("<fB", 0.0, 0) + image())
+            eye = image()
+            if rec is not None:
+                eyes.append(eye)
+            out.write(struct.pack("<fB", 0.0, 0) + eye)
         elif op == b"S":
             (steer,) = struct.unpack("<f", read(4))
             if over:
                 out.write(struct.pack("<fB", 0.0, OVER) + blank)
             else:
-                race.step(pystk2.Action(steer=float(np.clip(steer, -1, 1)), acceleration=1.0))
+                steer = float(np.clip(steer, -1, 1))
+                race.step(pystk2.Action(steer=steer, acceleration=1.0))
                 world.update()
+                note("fly", steer)
                 now = progress()
                 reward, flags = 0.0, 0
                 if now > best:
@@ -141,8 +185,12 @@ def main() -> None:
                 if since_best >= stall_steps:
                     over = True
                     flags |= OVER
-                out.write(struct.pack("<fB", reward, flags) + (blank if over else image()))
+                eye = blank if over else image()
+                if rec is not None and not over:
+                    eyes.append(eye)
+                out.write(struct.pack("<fB", reward, flags) + eye)
         elif op == b"Q":
+            save()
             break
         else:
             sys.exit(f"worker: unknown command {op!r}")

@@ -1,0 +1,99 @@
+# FlyPlay: Doom plan
+
+Doom (through ViZDoom) becomes FlyPlay's main game. Snake stays as the fast test environment: milestones 1 and 2 are already built on it, and every brain change must keep working there before it goes to Doom. Everything else in [design.md](design.md) stays: the connectome crate, the rate-model simulator, evolution then dopamine learning, and the controls.
+
+## Why Doom
+
+- **Recognition.** "Can it run Doom?" is the best-known benchmark for odd hardware. Human neurons grown on a chip have already played it (Cortical Labs CL1, about 200,000 cells, early 2026), and they played badly.
+- **A clear story.** The fly connectome has about 139,000 neurons, a similar count. FlyPlay asks whether a real, mapped wiring diagram plays better than a dish of cells or a random graph of the same size.
+- **Controls answer the usual criticism.** Much of the CL1 result came from how the game was fed into the cells. FlyPlay's random-wiring, shuffled-wiring and lesion tests measure how much the wiring itself contributes.
+
+## Where the repo stands
+
+| Crate | State | Role in the Doom plan |
+| --- | --- | --- |
+| `connectome` | Built | Unchanged |
+| `brain` | Built | Unchanged; a third readout group is added for attack |
+| `vision` | Built | Unchanged; Doom frames are shrunk to the same 32 × 32 image first |
+| `snake` | Built | Test environment and regression check |
+| `train` | Built, Snake only | Gets an environment trait so rollouts run on Snake or Doom |
+| `cli` | Built | Gains Doom options in the configs |
+
+## Step 1: an environment trait
+
+`train` currently calls the Snake crate directly. Add a small trait, for example `Env`, with: reset a batch, step a batch with one action per game, return each game's 32 × 32 image, reward and done flag. Snake implements it first, with no change in behaviour; the existing tests must still pass. Doom then implements the same trait, so evolution, dopamine learning and the controls work on both games without copies.
+
+## Doom setup
+
+**Engine.** ViZDoom, installed with `pip install vizdoom`. It bundles the free Freedoom game data, so no commercial Doom files are needed or stored in the repo.
+
+**Scenarios, in order.**
+
+| Order | Scenario | What the fly does | Actions | Why this order |
+| --- | --- | --- | --- | --- |
+| 1 | Health gathering | Walks around picking up medkits on a floor that drains health | Turn left, turn right, move forward | Food-seeking in 3D: closest to Snake and to what a fly already does |
+| 2 | Defend the center | Stands still, turns toward approaching enemies and shoots | Turn left, turn right, attack | Target tracking; adds one action |
+| 3 | Health gathering supreme | Same as 1 with a harder maze and poison vials | Turn left, turn right, move forward | Held-out test of generalisation |
+
+Full Doom levels are out of scope: they need maps, keys and memory that a fly brain does not have.
+
+**Observation.** Grey-scale screen at the lowest resolution (160 × 120), cropped and shrunk to the same 32 × 32 image the `vision` crate already takes. Use frame skip (repeat each action for 4 frames) so the brain gets time to settle.
+
+**Actions.** Turning comes from the existing left/right steering readout. In health gathering, "straight" maps to move forward. In defend the center, a third readout group of descending neurons drives attack; which cell types to use is set in the config, like `steering_types`.
+
+**Reward signal to dopamine neurons.**
+
+- Health gathering: medkit picked up fires PAM (reward); health lost and death fire PPL1 (punishment).
+- Defend the center: enemy killed fires PAM; damage taken and death fire PPL1; a small cost per wasted shot.
+
+**Splits and seeds.** Every episode uses a fixed seed so runs can be replayed. Scenario 3 is never used for training.
+
+## Rust and Python bridge
+
+ViZDoom is C++ with an official Python API, so the brain goes to Python instead of the game coming to Rust.
+
+- A new crate, `py`, wraps `brain`, `vision` and `train` with PyO3 and is built with maturin into a Python module.
+- `python/doom/` holds a small driver that runs ViZDoom, hands each batch of frames to the Rust module in one call, and sends the chosen actions back.
+- Evolution runs many ViZDoom processes in parallel, one per CPU core; the Rust side still batches the brains that share a weight matrix.
+- Binding ViZDoom's C++ directly from Rust is possible later if Python becomes the bottleneck.
+- CI keeps running only the Rust tests; Doom runs stay local.
+
+## Speed
+
+ViZDoom runs a few thousand frames per second per core, far slower than the Snake crate. Plan for it:
+
+- Lowest resolution, no sound, no on-screen HUD.
+- Frame skip of 4.
+- Develop and tune evolution on Snake first, where runs are fast.
+- Short episodes during Stage A on Doom; full-length episodes only for final scoring.
+- Time one Stage A generation on Doom early. If it takes more than a few minutes, shrink the population or episode length before adding features.
+
+## Milestones from here
+
+Weeks assume part-time work. Don't start a phase until the gate before it passes.
+
+1. **Done: Connectome, simulator, Snake, vision, readout.** Built and tested on a synthetic graph.
+2. **Next: real connectome probe.** Import FlyWire (see [data.md](data.md)) and run `flyplay probe` with `configs/real.toml`.
+    - *Gate: activity stays stable and reaches the steering neurons.*
+3. **Weeks 1–2: Environment trait and evolution strategies on Snake.** Fast iteration on the trainer.
+    - *Gate: beats the random-action baseline on Snake.*
+4. **Weeks 3–4: Doom bridge.** `py` crate, ViZDoom driver, parallel workers, health gathering running end to end.
+5. **Weeks 5–7: Stage A on health gathering.** Evolution strategies, plasticity off.
+    - *Gate: picks up more medkits than random actions.*
+6. **Weeks 8–9: Stage B dopamine learning.** Three-factor rule on Kenyon cell → MBON synapses; frozen vs learning.
+7. **Weeks 10–12: Controls and lesions on Doom.** Random, shuffled, MLP, mushroom body and central complex removed; 5 seeds; held-out scenario.
+    - *Gate: every control has run.*
+8. **Weeks 13+: Defend the center, replay video, write-up.**
+
+## Risks specific to Doom
+
+| Risk | Early sign | Fallback |
+| --- | --- | --- |
+| Too slow to evolve | A generation takes much longer than a few minutes | Smaller population, shorter episodes, more cores, or a cloud machine for big runs |
+| Image too busy for the eyes | Photoreceptor activity barely changes when a medkit comes into view | Raise contrast, shrink further, or use ViZDoom's object labels to brighten medkits |
+| Sparse reward | Fly never finds a medkit early on | Start with more medkits, then reduce |
+| Python overhead | Profiling shows most time in the driver | Batch more frames per call into Rust, or bind ViZDoom's C++ from Rust |
+
+## Attribution
+
+Credit ViZDoom and Freedoom alongside FlyWire (Dorkenwald et al., Nature, 2024) and SuperFly64 (Sanchez Perez and Franco).

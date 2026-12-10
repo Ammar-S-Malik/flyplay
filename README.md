@@ -4,7 +4,7 @@ The FlyWire fruit-fly connectome plays Snake from pixels, tested against random-
 
 ## Status
 
-Milestones 1 and 2 are built and tested on a synthetic graph; they have not yet run on the real connectome. Evolution strategies (milestone 3) comes next. See [docs/design.md](docs/design.md) for the plan.
+Milestones 1 and 2 are built and tested on a synthetic graph; they have not yet run on the real connectome. Evolution strategies (milestone 3) comes next. See [docs/design.md](docs/design.md) for the plan and [docs/doom-plan.md](docs/doom-plan.md) for moving to Doom.
 
 | Crate | Does |
 | --- | --- |

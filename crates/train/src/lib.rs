@@ -3,6 +3,8 @@
 //! Evolution strategies (Stage A) and dopamine learning (Stage B) build on
 //! these rollouts in later milestones.
 
+pub mod decode;
+
 use flyplay_brain::{ActivityStats, Brain, Params, Readout};
 use flyplay_snake::{Action, Batch, GameConfig, StepResult, View};
 use flyplay_vision::Retina;

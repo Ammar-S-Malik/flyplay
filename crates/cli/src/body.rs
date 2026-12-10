@@ -138,7 +138,7 @@ pub enum Policy {
 }
 
 /// Brain ticks on the first view before a T1 episode starts.
-const WARMUP_TICKS: usize = 30;
+const WARMUP_TICKS: usize = 100;
 
 /// Task T1 closed loop (body milestone 3): flies walk among bright pillars for
 /// `decisions` decisions; the score is pillars touched per episode.
@@ -185,6 +185,7 @@ pub fn t1(
     let mut rng = ChaCha8Rng::seed_from_u64(cfg.run.seed);
     let (mut touched, mut walked, mut turning, mut signals) = (vec![], vec![], vec![], vec![]);
     let (mut closest, mut toward) = (vec![], vec![]);
+    let mut signed: Vec<f64> = vec![];
     let t0 = Instant::now();
     let mut done = 0;
     while done < episodes {
@@ -195,9 +196,10 @@ pub fn t1(
         if let Some((eye, readout, brain, params)) = &mut parts {
             brain.reset();
             readout.reset();
-            // Warm up on the first view while standing still: activity climbs from zero over
-            // about 15 ticks, unevenly left and right, and the change-based readout would read
-            // that climb as steering.
+            // Warm up on the first view while standing still: activity climbs from zero,
+            // unevenly left and right, and the change-based readout reads the climb as
+            // steering. After 30 ticks the left side was still rising, which turned the
+            // fly left about 45 degrees every 2 s; 100 ticks settle it.
             let bs = brain.batch();
             for b in 0..batch {
                 eye.apply(env.eyes(b), &mut brain.ext, bs, b);
@@ -224,6 +226,7 @@ pub fn t1(
                     (0..batch)
                         .map(|b| {
                             signals.push(readout.signal(brain, b) as f64);
+                            signed.push(readout.signal(brain, b) as f64);
                             full(readout.turn(brain, b))
                         })
                         .collect()
@@ -272,6 +275,18 @@ pub fn t1(
         let (tw, twci) = mean_ci(&toward);
         println!(
             "  fixed pillar: closest approach {c:.2} ± {cci:.2} mm; turned toward its side {tw:+.1} ± {twci:.1} deg"
+        );
+    }
+    if !signed.is_empty() {
+        let n = signed.len() as f64;
+        let mean = signed.iter().sum::<f64>() / n;
+        let (pos, neg) = (signed.iter().filter(|&&x| x > 0.0).count(), signed.iter().filter(|&&x| x < 0.0).count());
+        let mut v = signed.clone();
+        v.sort_by(|a, b| a.total_cmp(b));
+        let q = |f: f64| v[((n - 1.0) * f) as usize];
+        println!(
+            "  signed steering signal (+ = more left activity): mean {mean:+.6}, {pos} positive / {neg} negative,              percentiles 5/25/50/75/95: {:+.6} {:+.6} {:+.6} {:+.6} {:+.6}",
+            q(0.05), q(0.25), q(0.5), q(0.75), q(0.95)
         );
     }
     if !signals.is_empty() {

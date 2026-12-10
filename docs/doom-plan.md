@@ -64,7 +64,7 @@ Measured here (see [notes/2026-12-09-doom-speed.md](notes/2026-12-09-doom-speed.
 
 - Lowest resolution, no sound, no on-screen HUD.
 - Frame skip of 4.
-- Develop and tune evolution on Snake first, where runs are fast.
+- Fewer simulation steps per decision (5 instead of 10) if a generation runs long: the brain is the cost.
 - Short episodes during Stage A on Doom; full-length episodes only for final scoring.
 - Time one Stage A generation on Doom early. If it takes more than a few minutes, shrink the population or episode length before adding features.
 

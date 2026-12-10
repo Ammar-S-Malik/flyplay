@@ -186,6 +186,23 @@ enum Cmd {
         #[arg(long, default_value_t = 4.0)]
         offset: f32,
     },
+    /// Body milestone 3: task T1, walking to bright pillars, closed loop.
+    T1 {
+        #[arg(long, default_value = "configs/body.toml")]
+        config: PathBuf,
+        #[arg(long)]
+        graph: Option<PathBuf>,
+        #[arg(long, value_enum, default_value = "brain")]
+        policy: body::Policy,
+        #[arg(long, default_value_t = 32)]
+        episodes: usize,
+        /// Decisions per episode (50 ms each by default).
+        #[arg(long, default_value_t = 200)]
+        decisions: usize,
+        /// Mirror the world left to right in the eyes.
+        #[arg(long)]
+        mirror: bool,
+    },
     /// Drive simulated fly bodies with random drives and time them (FlyGym).
     BodySpeed {
         /// Numbers of flies to time, each in its own worker process.
@@ -213,6 +230,13 @@ fn main() -> Result<()> {
     match Cli::parse().cmd {
         Cmd::BodyEye { config, graph, ticks, distance, offset } => {
             body::eye_probe(&config::load(&config)?, graph.as_deref(), ticks, distance, offset)?
+        }
+        Cmd::T1 { config, graph, policy, episodes, decisions, mirror } => {
+            let mut cfg = config::load(&config)?;
+            if let Some(b) = cfg.body.as_mut() {
+                b.mirror |= mirror;
+            }
+            body::t1(&cfg, graph.as_deref(), policy, episodes, decisions)?
         }
         Cmd::BodySpeed { flies, decisions, no_vision, exact } => body::speed(&flies, decisions, !no_vision, exact)?,
         Cmd::Import { dir, out, min_syn, modulatory_sign } => {

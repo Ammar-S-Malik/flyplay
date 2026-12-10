@@ -35,6 +35,11 @@ pub struct BodyConfig {
     pub roaming: usize,
     /// Mirror the world left to right in the eyes: a control for steering by vision.
     pub mirror: bool,
+    /// Descending drive when walking straight, both sides.
+    pub base: f32,
+    /// How far a full-strength turn moves the two drives apart: left `base + k·s`, right
+    /// `base − k·s`, for steering strength `s` from −1 (left) to 1 (right).
+    pub k: f32,
 }
 
 impl Default for BodyConfig {
@@ -50,6 +55,8 @@ impl Default for BodyConfig {
             pillar_shade: 1.0,
             roaming: 0,
             mirror: false,
+            base: 1.0,
+            k: 0.6,
         }
     }
 }
@@ -221,6 +228,15 @@ impl Drop for BodyEnv {
     }
 }
 
+impl BodyConfig {
+    /// The left and right drives for steering strength `s` (−1 full left to 1 full right),
+    /// clipped to FlyGym's range.
+    pub fn drives(&self, s: f32) -> [f32; 2] {
+        let s = s.clamp(-1.0, 1.0);
+        [(self.base + self.k * s).clamp(-0.5, 1.5), (self.base - self.k * s).clamp(-0.5, 1.5)]
+    }
+}
+
 /// Signed change in heading from `a` to `b`, in degrees, within ±180.
 pub fn turned(a: f32, b: f32) -> f32 {
     (b - a + 540.0).rem_euclid(360.0) - 180.0
@@ -229,6 +245,15 @@ pub fn turned(a: f32, b: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn steering_spreads_the_drives() {
+        let c = BodyConfig::default();
+        assert_eq!(c.drives(0.0), [1.0, 1.0]);
+        let [l, r] = c.drives(1.0);
+        assert!(l > r, "a right turn drives the left legs harder");
+        assert_eq!(c.drives(5.0), c.drives(1.0));
+    }
 
     #[test]
     fn heading_changes_wrap() {

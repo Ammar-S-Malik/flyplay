@@ -5,9 +5,10 @@ use std::time::Instant;
 
 use std::path::Path;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use flyplay_body::{turned, BodyConfig, BodyEnv};
 use flyplay_brain::{Brain, Params, Readout};
+use flyplay_train::mean_ci;
 use flyplay_vision::compound::CompoundEye;
 
 use crate::config::Config;
@@ -123,5 +124,122 @@ pub fn eye_probe(cfg: &Config, graph: Option<&Path>, ticks: u32, distance: f32, 
         }
     }
     println!("\n(ipsilateral steering: a pillar on the left should raise L−R above the no-pillar scene, and on the right lower it)");
+    Ok(())
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, clap::ValueEnum)]
+pub enum Policy {
+    /// The connectome: compound eyes in, DNa01/DNa02 steering out.
+    Brain,
+    /// A random steering strength each decision.
+    Random,
+    /// Always straight.
+    Straight,
+}
+
+/// Task T1 closed loop (body milestone 3): flies walk among bright pillars for
+/// `decisions` decisions; the score is pillars touched per episode.
+pub fn t1(cfg: &Config, graph: Option<&Path>, policy: Policy, episodes: usize, decisions: usize) -> Result<()> {
+    let mut bc = cfg.body.clone().context("this config has no [body] section")?;
+    if bc.roaming == 0 {
+        bc.roaming = 8;
+    }
+    let batch = cfg.run.batch.clamp(1, episodes);
+    let mut env = BodyEnv::new(&bc, batch)?;
+    let brain_parts = if policy == Policy::Brain {
+        let c = flyplay_connectome::load(graph.unwrap_or(&cfg.graph.path))?;
+        let eye = CompoundEye::new(&c, &cfg.eye)?;
+        let readout = Readout::new(&c, cfg.readout.clone())?;
+        let mut brain = Brain::new(&c, cfg.brain.clone(), batch);
+        brain.lesion(&c.select(&cfg.graph.lesion_types, None));
+        let params = Params::uniform(c.n_cell_types(), batch, &cfg.brain);
+        Some((eye, readout, brain, params))
+    } else {
+        None
+    };
+    let mut parts = brain_parts;
+    let full = |t: flyplay_brain::Turn| {
+        if cfg.readout.proportional > 0.0 {
+            t as f32 / flyplay_brain::FULL_TURN as f32
+        } else {
+            t as f32
+        }
+    };
+    let mut rng = ChaCha8Rng::seed_from_u64(cfg.run.seed);
+    let (mut touched, mut walked, mut turning, mut signals) = (vec![], vec![], vec![], vec![]);
+    let t0 = Instant::now();
+    let mut done = 0;
+    while done < episodes {
+        let n = batch.min(episodes - done);
+        let seeds: Vec<u64> = (0..batch as u64).map(|b| cfg.run.seed + (done as u64 + b) % episodes as u64).collect();
+        env.reset_each(&seeds);
+        let start: Vec<_> = (0..batch).map(|b| env.state(b)).collect();
+        if let Some((_, readout, brain, _)) = &mut parts {
+            brain.reset();
+            readout.reset();
+        }
+        let mut path = vec![0.0f64; batch];
+        let mut steer = vec![0.0f64; batch];
+        let mut last: Vec<_> = start.clone();
+        for _ in 0..decisions {
+            let s: Vec<f32> = match &mut parts {
+                Some((eye, readout, brain, params)) => {
+                    let bs = brain.batch();
+                    for b in 0..batch {
+                        eye.apply(env.eyes(b), &mut brain.ext, bs, b);
+                    }
+                    brain.tick(params);
+                    (0..batch)
+                        .map(|b| {
+                            signals.push(readout.signal(brain, b) as f64);
+                            full(readout.turn(brain, b))
+                        })
+                        .collect()
+                }
+                None if policy == Policy::Random => (0..batch).map(|_| rng.random_range(-1.0..1.0)).collect(),
+                None => vec![0.0; batch],
+            };
+            let drives: Vec<[f32; 2]> = s.iter().map(|&s| bc.drives(s)).collect();
+            env.step(&drives);
+            for b in 0..batch {
+                let e = env.state(b);
+                path[b] += ((e.x - last[b].x).powi(2) + (e.y - last[b].y).powi(2)).sqrt() as f64;
+                steer[b] += s[b].abs() as f64 / decisions as f64;
+                last[b] = e;
+            }
+        }
+        for b in 0..n {
+            touched.push(env.touched(b) as f64);
+            walked.push(path[b]);
+            turning.push(steer[b]);
+        }
+        done += n;
+        eprint!("\r{done}/{episodes} episodes ({:.0} s)", t0.elapsed().as_secs_f32());
+    }
+    eprintln!();
+    let (t, tci) = mean_ci(&touched);
+    let (w, _) = mean_ci(&walked);
+    let (st, _) = mean_ci(&turning);
+    println!(
+        "policy {policy:?}{}  episodes {episodes} × {decisions} decisions ({:.0} s of fly time)  \
+         pillars touched {t:.2} ± {tci:.2}  walked {w:.0} mm  mean |steer| {st:.2}  ({:.0} s)",
+        if bc.mirror { " (mirrored)" } else { "" },
+        decisions as f32 * bc.decision,
+        t0.elapsed().as_secs_f32()
+    );
+    if !signals.is_empty() {
+        signals.iter_mut().for_each(|s| *s = s.abs());
+        signals.sort_by(|a, b| a.total_cmp(b));
+        let q = |p: f64| signals[((signals.len() - 1) as f64 * p) as usize];
+        println!(
+            "  |steering signal| percentiles 25/50/75/95: {:.6} {:.6} {:.6} {:.6} (threshold {}, full turn {} beyond)",
+            q(0.25),
+            q(0.5),
+            q(0.75),
+            q(0.95),
+            cfg.readout.threshold,
+            cfg.readout.proportional
+        );
+    }
     Ok(())
 }

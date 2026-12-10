@@ -17,6 +17,11 @@ types = ["R7", "R8"]
 [readout]
 steering_types = ["DNa01", "DNa02"]
 ipsilateral = true
+# Change-based and proportional, as on Doom: steer on changes in the left-right
+# difference over a 5-decision running baseline, harder for a bigger change.
+baseline_ticks = 5.0
+threshold = 0.0001
+proportional = 0.0005
 
 [body]
 # Seconds of fly time per decision.
@@ -24,3 +29,11 @@ decision = 0.05
 # Bright pillars: the eye-to-steering response follows light, so a bright pillar on one
 # side raises that side's DNa01/DNa02 (docs/notes/2026-12-10-body-eye.md).
 pillar_shade = 1.0
+# Task T1 (`flyplay t1`): pillars around the fly, and how steering moves the drives.
+roaming = 8
+base = 1.0
+k = 0.6
+
+[run]
+batch = 16
+seed = 0

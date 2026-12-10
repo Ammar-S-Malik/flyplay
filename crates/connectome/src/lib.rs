@@ -9,6 +9,7 @@
 //! graphs built from it and small synthetic graphs for tests, so every
 //! condition runs through the same code.
 
+pub mod flywire;
 mod io;
 
 use std::collections::HashMap;
@@ -256,6 +257,25 @@ impl Connectome {
             syn,
             self.provenance
         )
+    }
+}
+
+/// Interns strings into a dense index, used while building a connectome.
+#[derive(Default)]
+pub(crate) struct Interner {
+    pub names: Vec<String>,
+    map: HashMap<String, u32>,
+}
+
+impl Interner {
+    pub fn get(&mut self, s: &str) -> u32 {
+        if let Some(&i) = self.map.get(s) {
+            return i;
+        }
+        let i = self.names.len() as u32;
+        self.names.push(s.to_string());
+        self.map.insert(s.to_string(), i);
+        i
     }
 }
 

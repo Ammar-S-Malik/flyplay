@@ -44,3 +44,17 @@ Fly time per second of wall time is a fairer measure: about 0.3× real time acro
 | Lean loop, 16 processes (estimate) | about 10 min | about 10 h |
 
 The lean loop plus the plan's fallbacks (100 ms decisions, shorter episodes, a simple arena) keeps Stage A on T1 to an overnight run on this PC. A cloud machine with many cores would scale this almost linearly, since every process is independent.
+
+## The lean loop, measured
+
+`python/body/worker.py` sets the CPG's joint targets and calls `mujoco.mj_step` directly, and renders the eyes once per decision rather than every 2 ms. Over one second of fly time it walks within a few degrees and a few tenths of a millimetre of FlyGym's own controller (the stumbling and retraction reflexes are left out; `--exact` keeps them). Updating the CPG less often than every physics step buys no speed and drifts (+25° on a straight walk with a 1 ms update), so it updates every step.
+
+`flyplay body-speed`, 40 decisions of 50 ms on random drives, vision on:
+
+| Flies (one process each) | Decisions per second in total | Fly time per second |
+| --- | --- | --- |
+| 1 | 3.4 | 0.17× |
+| 8 | 13.9 | 0.69× |
+| 16 | 14.8 | 0.74× |
+
+That is 2.5 times stock FlyGym's 5.9 without vision. It stops scaling at 8 processes, likely the CPU's physical cores. No fly flipped. Milestone 1's gate passes: the fly walks and turns on command from Rust, and the rate is measured. A Doom-sized Stage A generation (640 s of fly time) now takes about 15 minutes.

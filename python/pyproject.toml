@@ -5,7 +5,9 @@ description = "Python side of FlyPlay: the ViZDoom game workers and analysis scr
 license = "MIT OR Apache-2.0"
 requires-python = ">=3.10,<3.13"
 dependencies = [
+    "flygym-gymnasium==1.3.2",
     "imageio-ffmpeg>=0.8.2",
+    "networkx>=3.4.2",
     "numpy",
     "pillow>=12.3.0",
     "vizdoom",

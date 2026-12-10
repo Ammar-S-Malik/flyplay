@@ -1,7 +1,7 @@
 [project]
 name = "flyplay-python"
 version = "0.1.0"
-description = "Python side of FlyPlay: the ViZDoom game workers and analysis scripts"
+description = "Python side of FlyPlay: the game workers (ViZDoom, SuperTuxKart) and analysis scripts"
 license = "MIT OR Apache-2.0"
 requires-python = ">=3.10,<3.13"
 dependencies = [
@@ -10,6 +10,7 @@ dependencies = [
     "networkx>=3.4.2",
     "numpy",
     "pillow>=12.3.0",
+    "pysupertuxkart2==0.7.4",
     "vizdoom",
 ]
 

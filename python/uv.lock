@@ -778,6 +778,7 @@ dependencies = [
     { name = "numpy" },
     { name = "pillow", version = "12.3.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "pillow", version = "13.0.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "pysupertuxkart2" },
     { name = "vizdoom" },
 ]
 
@@ -788,6 +789,7 @@ requires-dist = [
     { name = "networkx", specifier = ">=3.4.2" },
     { name = "numpy" },
     { name = "pillow", specifier = ">=12.3.0" },
+    { name = "pysupertuxkart2", specifier = "==0.7.4" },
     { name = "vizdoom" },
 ]
 
@@ -2444,6 +2446,29 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/e4/11/b213bebff182584360cb8d17c72c1677fec5c5c228de439e63bcf8ab1c8f/pyparsing-3.3.3.tar.gz", hash = "sha256:928ae7e20211f3b6f3915a72f06a0cfd29ab9d24279dd6346b6b1a7146397d36", size = 1050487, upload-time = "2026-09-20T20:59:05.609Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/38/bb/d215ee7c73b61497b28a5503f9f53523f294fcc936762b7caf90e0c1c2b5/pyparsing-3.3.3-py3-none-any.whl", hash = "sha256:ece8c00a69cf01b45d0b1dedabb469c90d8caf996d4fda40f147627a122849a4", size = 126420, upload-time = "2026-09-20T20:59:04.025Z" },
+]
+
+[[package]]
+name = "pysupertuxkart2"
+version = "0.7.4"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "numpy" },
+    { name = "platformdirs", version = "4.12.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "platformdirs", version = "4.14.10", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "requests" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/2f/29/1c1055e68dcf27f54429d6be928bfd9732e22087d65c108a012cf94d2626/pysupertuxkart2-0.7.4.tar.gz", hash = "sha256:4b806f9ed12400d3ee08f914abd2bc8114828aa8cd79ddd1bf2a015676c03819", size = 36961304, upload-time = "2026-04-04T09:57:54.087Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/e5/ce/9d914e26a77185df12b4c0f07aac6ff3ff5c0b92f0bd0807f18a9e596a0e/pysupertuxkart2-0.7.4-cp310-cp310-macosx_10_11_universal2.whl", hash = "sha256:4e730c05558e3203b1aa94bf5a3e1b8ca94f375d7ded9f01a397e843aa117114", size = 22379719, upload-time = "2026-04-04T09:56:51.217Z" },
+    { url = "https://files.pythonhosted.org/packages/2a/cb/8012db19e9f70a839d1fdc1ba2ee16521f4e79157b9ef49592998d561154/pysupertuxkart2-0.7.4-cp310-cp310-manylinux_2_34_x86_64.whl", hash = "sha256:9e96ee0738554c55809afab3027c9d27386240d23f6393b3e7c5394e468669a7", size = 17931056, upload-time = "2026-04-04T09:56:54.938Z" },
+    { url = "https://files.pythonhosted.org/packages/a7/ec/fdc7d2b17d50aa89f1199582e045d258d2acc5e9c87fa6a422eca0aace26/pysupertuxkart2-0.7.4-cp310-cp310-win_amd64.whl", hash = "sha256:1d068ae5ec548acad7b5614c1ebb65b45b4c377f99a1a856b1143057b947f5bd", size = 4702421, upload-time = "2026-04-04T09:56:57.936Z" },
+    { url = "https://files.pythonhosted.org/packages/d8/d3/e269031d3a01095cb0a4f509759a44ccc18c7409e2a9cc024e5a0497f258/pysupertuxkart2-0.7.4-cp311-cp311-macosx_10_11_universal2.whl", hash = "sha256:b2309b5dd8f765111c1257ac14b8bea050e9eef59a48f01787911b49917aeab6", size = 22382394, upload-time = "2026-04-04T09:57:01.146Z" },
+    { url = "https://files.pythonhosted.org/packages/05/e0/6c8715b03f06957749977d0fa131d47bf3282cf28167e774c35a2d145f87/pysupertuxkart2-0.7.4-cp311-cp311-manylinux_2_34_x86_64.whl", hash = "sha256:2b1230c9c71bd5fb66744afc1cec9109bef77e2686a71fdb3a21c336aa499ad2", size = 17932357, upload-time = "2026-04-04T09:57:04.383Z" },
+    { url = "https://files.pythonhosted.org/packages/b6/91/a7778a0e2048ac8e647e330ef02b149d4c9c41599652a6bc0a9dc1fe3e23/pysupertuxkart2-0.7.4-cp311-cp311-win_amd64.whl", hash = "sha256:5a05b1f842ffe1d4c3250f5ee9126b141ebf717b9f7e3ac2a0c36a4cfee64226", size = 4703110, upload-time = "2026-04-04T09:57:07.413Z" },
+    { url = "https://files.pythonhosted.org/packages/83/17/6a8774b8506b0243de59dbbb25b9675b2de43e04dfe375982b4138dae7d8/pysupertuxkart2-0.7.4-cp312-cp312-macosx_10_13_universal2.whl", hash = "sha256:7e0ea9504901da8c9d1d90d8b029b5ec2d53e759aacecf5673d8cd170ced9050", size = 22251209, upload-time = "2026-04-04T09:57:10.541Z" },
+    { url = "https://files.pythonhosted.org/packages/93/4e/d9d3659f71d65127ce11ced684787a41af073ff520554685c9372e01333a/pysupertuxkart2-0.7.4-cp312-cp312-manylinux_2_34_x86_64.whl", hash = "sha256:4fda0bf145f461631ad2d4e7ea9f7222758b4f18a444635ad6326663e0c5a94d", size = 17937898, upload-time = "2026-04-04T09:57:14.154Z" },
+    { url = "https://files.pythonhosted.org/packages/6f/92/a29cda2c3f8a0b3e8332a4c6e852b1f5badb264676e2f2a6097a59570634/pysupertuxkart2-0.7.4-cp312-cp312-win_amd64.whl", hash = "sha256:50de06810005c461c02ab4b76ea86442ab881f5a34978e365dcfc908c6cd0688", size = 4705222, upload-time = "2026-04-04T09:57:16.92Z" },
 ]
 
 [[package]]

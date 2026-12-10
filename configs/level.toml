@@ -1,10 +1,10 @@
-# The fly in a Doom room (docs/doom-level-plan.md, milestone 2): the body config plus MAP01's
+# The fly in a Doom room (parked work, see docs/plan.md): the body config plus MAP01's
 # start room at 10 map units per mm, built with
 #   flyplay arena --map MAP01 --scale 10 --out data/arena/map01
 # Score it with `flyplay t1 --config configs/level.toml`.
 #
 # The fly body (NeuroMechFly v2 through FlyGym): compound eyes mapped column by column
-# onto FlyWire's R7 and R8, steering read from DNa01/DNa02. See docs/body-plan.md.
+# onto FlyWire's R7 and R8, steering read from DNa01/DNa02. Parked; see docs/plan.md.
 # Needs the Python side (`uv sync` in python/) and data/flywire/column_assignment.csv.gz.
 
 [graph]

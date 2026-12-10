@@ -1,6 +1,6 @@
 # A Freedoom room for the fly body (2026-12-10)
 
-Milestone 1 of [doom-level-plan.md](../doom-level-plan.md): parse a Freedoom map, build a room as MuJoCo geometry, and check the fly stands, walks and collides with walls. Rerun with:
+Milestone 1 of the former Doom-level plan (now parked: [plan.md](../plan.md#parked-work)): parse a Freedoom map, build a room as MuJoCo geometry, and check the fly stands, walks and collides with walls. Rerun with:
 
 ```powershell
 .\target\release\flyplay arena --map MAP01 --out results/arena/map01

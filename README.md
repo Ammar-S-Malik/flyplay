@@ -1,10 +1,10 @@
 # flyplay
 
-The FlyWire fruit-fly connectome drives a simulated fly body (NeuroMechFly v2, through FlyGym): it sees through compound eyes and steers the walking legs, tested against random-wiring controls. Written in Rust, with the body in Python worker processes. Doom and Snake, the earlier games, are kept as finished results and regression checks; see [docs/body-plan.md](docs/body-plan.md).
+The goal: the FlyWire fruit-fly connectome plays Super Mario Kart. It sees the race screen through its photoreceptors and steers the kart with its steering descending neurons, tested against random-wiring controls. Written in Rust, with games run in Python worker processes. The plan is [docs/plan.md](docs/plan.md); Snake, Doom and the simulated fly body are earlier work kept as results and regression checks.
 
 ## Status
 
-Milestones 1 and 2 run on the real FlyWire connectome (release 783). Activity is stable and food side reaches the steering neurons, but only briefly; the untrained fly does not yet beat random moves at Snake ([notes](docs/notes/2026-12-09-steering-diagnosis.md)). Doom runs end to end: health gathering plays through `configs/doom.toml`, where the untrained real connectome, with a change-based readout, picks up 6.05 medkits per episode against 0.98 for random moves and 3.09 for 10 random and shuffled control graphs, and steers toward medkits from what it sees ([baselines](docs/notes/2026-12-10-doom-baselines.md), [vision notes](docs/notes/2026-12-09-doom-vision.md), [speed notes](docs/notes/2026-12-09-doom-speed.md)). Evolution strategies on health gathering (Stage A) raised that to 20.8 medkits per episode on 128 fresh episodes, surviving 98 of them ([demo](docs/demo.md)). The fly body now walks and sees: FlyGym bodies run from Rust, and their compound eyes drive FlyWire's photoreceptors; untrained, the fly doesn't yet steer to bright pillars better than every control ([notes](docs/notes/2026-12-10-body-t1.md)). The main goal is the fly walking through a Doom level, planned in [docs/doom-level-plan.md](docs/doom-level-plan.md); [docs/body-plan.md](docs/body-plan.md) is the design record for the body. [docs/design.md](docs/design.md) holds the overall design and [docs/doom-plan.md](docs/doom-plan.md) the finished Doom phase.
+Milestones 1 and 2 run on the real FlyWire connectome (release 783). Activity is stable and food side reaches the steering neurons, but only briefly ([notes](docs/notes/2026-12-09-steering-diagnosis.md)). On Doom's health gathering, the untrained real connectome, with a change-based readout, picks up 6.05 medkits per episode against 0.98 for random moves and 3.09 for 10 random and shuffled control graphs, and steers from what it sees ([baselines](docs/notes/2026-12-10-doom-baselines.md)). Evolution strategies (Stage A) raised that to 20.8 medkits per episode in about an hour of training ([demo](docs/demo.md)). The simulated fly body (FlyGym) walks and sees, but its physics made training take days, so it is parked. **Next: Super Mario Kart** through stable-retro, reusing the Doom bridge, readout and evolution; see [docs/plan.md](docs/plan.md). Super Mario Kart needs your own ROM, which is never stored in the repo.
 
 | Crate | Does |
 | --- | --- |
@@ -14,7 +14,8 @@ Milestones 1 and 2 run on the real FlyWire connectome (release 783). Activity is
 | `vision` | v1: each half of the image drives that eye's photoreceptors |
 | `train` | Closed-loop rollouts on any game through an `Env` trait, a random-action baseline, and a ridge decoder for readout tests |
 | `doom` | ViZDoom games as an `Env`, one Python worker process per game (`python/doom/worker.py`) |
-| `cli` | The `flyplay` command: import, controls, stats, probe, diagnose, decode, play |
+| `body`, `wad`, `arena` | Parked: FlyGym fly bodies driven from Rust, and Freedoom maps built as MuJoCo rooms |
+| `cli` | The `flyplay` command: import, controls, stats, probe, diagnose, decode, play, evolve, watch |
 
 ## Quick start
 

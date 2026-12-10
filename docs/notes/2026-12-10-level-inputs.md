@@ -1,6 +1,6 @@
 # Engineered inputs for the Doom room: what the untrained connectome does with them (2026-12-10)
 
-The no-training route of [doom-level-plan.md](../doom-level-plan.md): the simulator tells the brain where a medkit or a wall is, through the visual cell types that carry that information in real flies, and the untrained FlyWire connectome (release 783) turns it into descending commands. These probes run the brain alone, no body. Rerun with:
+The no-training route of the former Doom-level plan (now parked: [plan.md](../plan.md#parked-work)): the simulator tells the brain where a medkit or a wall is, through the visual cell types that carry that information in real flies, and the untrained FlyWire connectome (release 783) turns it into descending commands. These probes run the brain alone, no body. Rerun with:
 
 ```powershell
 .\target\release\flyplay target-probe --types LC10a,LC10d --amp 0.3

@@ -6,6 +6,7 @@
 
 pub mod decode;
 pub mod env;
+pub mod es;
 
 use flyplay_brain::{ActivityStats, Brain, Params, Readout, Turn};
 use flyplay_vision::Retina;
@@ -66,7 +67,18 @@ pub fn play_brain(
     max_ticks: u32,
     probe: impl FnMut(&TickProbe),
 ) -> Vec<EpisodeStats> {
-    run(agent, env, seed, max_ticks, false, probe)
+    run(agent, env, Start::From(seed), max_ticks, false, probe)
+}
+
+/// Like [`play_brain`], but game `b` starts on `seeds[b]`.
+pub fn play_brain_seeds(
+    agent: &mut Agent,
+    env: &mut (impl Env + ?Sized),
+    seeds: &[u64],
+    max_ticks: u32,
+    probe: impl FnMut(&TickProbe),
+) -> Vec<EpisodeStats> {
+    run(agent, env, Start::Each(seeds), max_ticks, false, probe)
 }
 
 /// Run for exactly `ticks` ticks, starting a new game whenever one ends but
@@ -79,20 +91,35 @@ pub fn probe_brain(
     ticks: u32,
     probe: impl FnMut(&TickProbe),
 ) -> Vec<EpisodeStats> {
-    run(agent, env, seed, ticks, true, probe)
+    run(agent, env, Start::From(seed), ticks, true, probe)
+}
+
+/// How the games of a run start: slot `b` on `seed + b`, or on given seeds.
+enum Start<'a> {
+    From(u64),
+    Each(&'a [u64]),
 }
 
 fn run(
     agent: &mut Agent,
     env: &mut (impl Env + ?Sized),
-    seed: u64,
+    start: Start,
     max_ticks: u32,
     restart: bool,
     mut probe: impl FnMut(&TickProbe),
 ) -> Vec<EpisodeStats> {
     let bs = agent.brain.batch();
     assert_eq!(env.batch(), bs, "one game per brain");
-    env.reset_all(seed);
+    let seed = match start {
+        Start::From(seed) => {
+            env.reset_all(seed);
+            seed
+        }
+        Start::Each(seeds) => {
+            env.reset_each(seeds);
+            seeds.iter().copied().max().unwrap_or(0)
+        }
+    };
     agent.brain.reset();
     agent.readout.reset();
     let mut img = vec![0.0; env.image_side().pow(2)];

@@ -149,6 +149,12 @@ impl Env for DoomEnv {
     }
 
     fn reset_all(&mut self, seed: u64) {
+        let seeds: Vec<u64> = (0..self.batch() as u64).map(|b| seed.wrapping_add(b)).collect();
+        self.reset_each(&seeds);
+    }
+
+    fn reset_each(&mut self, seeds: &[u64]) {
+        assert_eq!(seeds.len(), self.batch());
         // Send every reset first, then read the replies, so workers start episodes in parallel.
         for k in 0..self.workers.len() {
             let games = self.workers[k].games.clone();
@@ -156,7 +162,7 @@ impl Env for DoomEnv {
             for (i, b) in games.enumerate() {
                 msg.push(b'R');
                 msg.extend((i as u32).to_le_bytes());
-                msg.extend(seed.wrapping_add(b as u64).to_le_bytes());
+                msg.extend(seeds[b].to_le_bytes());
             }
             self.send(k, &msg);
         }

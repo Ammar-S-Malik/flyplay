@@ -41,6 +41,14 @@ pub trait Env {
     fn reset_all(&mut self, seed: u64);
     /// Start a new game in slot `b` only.
     fn reset(&mut self, b: usize, seed: u64);
+    /// Start a new game in every slot, slot `b` on `seeds[b]`. Giving every slot the same
+    /// seed lets a population of brains play the same episode.
+    fn reset_each(&mut self, seeds: &[u64]) {
+        assert_eq!(seeds.len(), self.batch());
+        for (b, &s) in seeds.iter().enumerate() {
+            self.reset(b, s);
+        }
+    }
     fn done(&self, b: usize) -> bool;
     /// Write game `b`'s image into `out` (`image_side²` values, row-major, 0 to 1).
     fn render(&self, b: usize, out: &mut [f32]);

@@ -1,0 +1,159 @@
+"""One NeuroMechFly v2 body (FlyGym), driven from Rust over stdin and stdout.
+
+The brain sends a left and a right descending drive each decision; FlyGym's CPG
+network and preprogrammed leg steps turn them into joint targets, as in its
+hybrid turning controller. A lean loop updates the CPG every `--chunk` physics
+steps and lets MuJoCo run the steps in between in C, and renders the compound
+eyes once per decision instead of every 2 ms. `--exact` runs FlyGym's own
+controller step by step instead (with its stumbling and retraction reflexes), to
+check the lean loop against it.
+
+Protocol (little-endian):
+  start-up: b"FLYBODY1", u32 ommatidia per eye
+  'R' u64 seed            start a new episode
+  'S' f32 left f32 right  one decision with these drives
+  'Q'                     quit
+Each reply: f32 x mm, f32 y mm, f32 heading degrees, u8 flags (1 flipped),
+then the ommatidia: eye (L, R) x ommatidium x channel (yellow, pale), u8 0-255.
+"""
+
+import argparse
+import os
+import struct
+import sys
+import time
+
+import numpy as np
+
+READY = b"FLYBODY1"
+FLIPPED = 1
+CONTACTS = [f"{leg}{seg}" for leg in ("LF", "LM", "LH", "RF", "RM", "RH")
+            for seg in ("Tibia", "Tarsus1", "Tarsus2", "Tarsus3", "Tarsus4", "Tarsus5")]
+
+
+def make_sim(vision: bool, timestep: float):
+    from flygym_gymnasium import Fly
+    from flygym_gymnasium.arena import FlatTerrain
+    from flygym_gymnasium.preprogrammed import all_leg_dofs
+    from flygym_gymnasium.examples.locomotion import HybridTurningController
+
+    fly = Fly(enable_adhesion=True, draw_adhesion=False, enable_vision=vision, render_raw_vision=False,
+              contact_sensor_placements=CONTACTS, actuated_joints=all_leg_dofs)
+    return HybridTurningController(fly=fly, cameras=[], arena=FlatTerrain(), timestep=timestep)
+
+
+class Body:
+    def __init__(self, vision: bool, chunk: int, exact: bool, decision_s: float, timestep: float = 1e-4):
+        import mujoco
+
+        self.mujoco = mujoco
+        self.sim = make_sim(vision, timestep)
+        self.vision, self.exact = vision, exact
+        self.chunk = 1 if exact else chunk
+        self.steps = round(decision_s / timestep)
+        assert self.steps % self.chunk == 0, "decision must be a whole number of chunks"
+        fly, phys = self.sim.fly, self.sim.physics
+        self.m, self.d = phys.model.ptr, phys.data.ptr
+        self.act_ids = np.array(phys.bind(fly.actuators).element_id)
+        self.adh_ids = np.array(phys.bind(fly.adhesion_actuators).element_id)
+        self.thorax = phys.bind(fly.thorax).element_id
+        self.n_omm = fly.retina.num_ommatidia_per_eye if vision else 0
+
+    def reset(self, seed: int):
+        self.sim.reset(seed=seed)
+        cpg = self.sim.cpg_network
+        cpg.timestep = self.sim.timestep * self.chunk
+
+    def decide(self, left: float, right: float):
+        sim = self.sim
+        if self.exact:
+            action = np.array([left, right])
+            for _ in range(self.steps):
+                sim.step(action)
+        else:
+            cpg, steps = sim.cpg_network, sim.preprogrammed_steps
+            cpg.intrinsic_amps = np.repeat(np.abs([left, right]), 3)
+            freqs = sim.intrinsic_freqs.copy()
+            freqs[:3] *= 1 if left > 0 else -1
+            freqs[3:] *= 1 if right > 0 else -1
+            cpg.intrinsic_freqs = freqs
+            for _ in range(self.steps // self.chunk):
+                cpg.step()
+                joints = np.concatenate([steps.get_joint_angles(leg, cpg.curr_phases[i], cpg.curr_magnitudes[i])
+                                         for i, leg in enumerate(steps.legs)])
+                adhesion = [steps.get_adhesion_onoff(leg, cpg.curr_phases[i]) for i, leg in enumerate(steps.legs)]
+                self.d.ctrl[self.act_ids] = joints
+                self.d.ctrl[self.adh_ids] = adhesion
+                self.mujoco.mj_step(self.m, self.d, nstep=self.chunk)
+        return self.observe()
+
+    def observe(self):
+        d = self.d
+        x, y, _ = d.xpos[self.thorax]
+        rot = d.xmat[self.thorax].reshape(3, 3)
+        heading = np.degrees(np.arctan2(rot[1, 0], rot[0, 0]))
+        flags = FLIPPED if rot[2, 2] < 0 else 0
+        eyes = self.eyes() if self.vision else np.zeros((2, 0, 2), np.uint8)
+        return float(x), float(y), float(heading), flags, eyes
+
+    def eyes(self):
+        """Render both eyes now and read each ommatidium's two channels."""
+        fly, phys = self.sim.fly, self.sim.physics
+        cfg = fly.config["vision"]
+        for g in fly._geoms_to_hide:
+            phys.named.model.geom_rgba[f"{fly.name}/{g}"] = [0.5, 0.5, 0.5, 0]
+        out = []
+        for side in "LR":
+            raw = phys.render(width=cfg["raw_img_width_px"], height=cfg["raw_img_height_px"],
+                              camera_id=f"{fly.name}/{side}Eye_cam")
+            out.append(fly.retina.raw_image_to_hex_pxls(np.ascontiguousarray(fly.retina.correct_fisheye(raw))))
+        for g in fly._geoms_to_hide:
+            phys.named.model.geom_rgba[f"{fly.name}/{g}"] = [0.5, 0.5, 0.5, 1]
+        return (np.clip(np.array(out), 0, 1) * 255).round().astype(np.uint8)
+
+
+def read_exact(f, n):
+    b = f.read(n)
+    if len(b) != n:
+        raise EOFError
+    return b
+
+
+def serve(body: Body):
+    inp, out = sys.stdin.buffer, sys.stdout.buffer
+    out.write(READY + struct.pack("<I", body.n_omm))
+    out.flush()
+    while True:
+        try:
+            cmd = read_exact(inp, 1)
+        except EOFError:
+            return
+        if cmd == b"Q":
+            return
+        if cmd == b"R":
+            (seed,) = struct.unpack("<Q", read_exact(inp, 8))
+            body.reset(seed)
+            obs = body.observe()
+        elif cmd == b"S":
+            left, right = struct.unpack("<ff", read_exact(inp, 8))
+            obs = body.decide(left, right)
+        else:
+            raise ValueError(f"unknown command {cmd!r}")
+        x, y, h, flags, eyes = obs
+        out.write(struct.pack("<fffB", x, y, h, flags) + eyes.tobytes())
+        out.flush()
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--no-vision", action="store_true")
+    p.add_argument("--chunk", type=int, default=1, help="physics steps per CPG update (lean loop)")
+    p.add_argument("--exact", action="store_true", help="FlyGym's own controller, every physics step")
+    p.add_argument("--decision", type=float, default=0.05, help="seconds of fly time per decision")
+    a = p.parse_args()
+    os.environ.setdefault("MUJOCO_GL", "egl" if sys.platform.startswith("linux") else "glfw")
+    serve(Body(not a.no_vision, a.chunk, a.exact, a.decision))
+
+
+if __name__ == "__main__":
+    main()

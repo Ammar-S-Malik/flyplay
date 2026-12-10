@@ -25,6 +25,11 @@ use flyplay_connectome::{Connectome, Csr};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
+/// Rates below this are set to zero. A rate decaying toward zero otherwise turns into a
+/// denormal float, which x86 CPUs handle many times more slowly: in real play this made
+/// a tick 2.5–4× slower than on a fresh brain. Nothing this small affects behaviour.
+pub const RATE_FLOOR: f32 = 1e-30;
+
 pub use readout::{Readout, ReadoutConfig, Turn};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -238,7 +243,8 @@ impl Brain {
                     let b = b0 + l;
                     let target = (a + e[b] - p.threshold[t + b]).clamp(0.0, r_max);
                     let alpha = (dt / p.tau[t + b]).min(1.0);
-                    r[b] = m * (r[b] + alpha * (target - r[b]));
+                    let v = m * (r[b] + alpha * (target - r[b]));
+                    r[b] = if v < RATE_FLOOR { 0.0 } else { v };
                 }
             }
         });
@@ -307,6 +313,22 @@ mod tests {
         let p = Params::uniform(3, 2, &brain.cfg);
         brain.tick(&p);
         assert!(brain.rates().iter().all(|&r| r == 0.0));
+    }
+
+    #[test]
+    fn decaying_rates_reach_exact_zero() {
+        let c = chain();
+        let mut brain = Brain::new(&c, BrainConfig { tau: 2.0, ..Default::default() }, 1);
+        let p = Params::uniform(3, 1, &brain.cfg);
+        brain.ext[0] = 1.0;
+        brain.step(&p);
+        brain.ext[0] = 0.0;
+        for _ in 0..200 {
+            brain.step(&p);
+        }
+        // Halving each step, 0.5 would be a denormal after about 126 steps without the floor.
+        assert!(brain.rates().iter().all(|&r| r == 0.0 || r.is_normal()));
+        assert_eq!(brain.rate(0, 0), 0.0);
     }
 
     #[test]

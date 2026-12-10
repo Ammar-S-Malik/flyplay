@@ -9,7 +9,11 @@
 //! graphs built from it and small synthetic graphs for tests, so every
 //! condition runs through the same code.
 
+mod io;
+
 use std::collections::HashMap;
+
+pub use io::{load, save};
 
 /// Which hemisphere a neuron's soma sits in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

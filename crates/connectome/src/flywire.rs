@@ -3,10 +3,15 @@
 //! Expected files in one directory, plain or gzipped (`.csv` or `.csv.gz`):
 //!
 //! - `neurons`: `root_id`, `nt_type` (predicted neurotransmitter)
-//! - `classification`: `root_id`, `super_class`, `cell_type`, `hemibrain_type`, `side`
-//! - `connections`: `pre_root_id`, `post_root_id`, `syn_count` (one row per neuropil)
+//! - `classification`: `root_id`, `super_class`, `side`, and optionally `cell_type`, `hemibrain_type`
+//! - `connections` or `connections_princeton`: `pre_root_id`, `post_root_id`, `syn_count`
+//!   (one row per neuropil)
+//! - optional `consolidated_cell_types` or `cell_types`: `root_id`, `primary_type` (or `cell_type`).
+//!   Recent releases keep cell types here rather than in `classification`;
+//!   when present it takes priority.
 //!
 //! Columns are found by name, so extra columns and reordering are fine.
+//! Neurons with no type share one type per super class, e.g. `untyped:optic`.
 //! Rows for the same neuron pair are summed over neuropils first, then pairs
 //! with fewer than `min_syn` synapses are dropped.
 
@@ -34,15 +39,37 @@ impl Default for ImportOptions {
     }
 }
 
-pub fn import_dir(dir: impl AsRef<Path>, opts: &ImportOptions) -> Result<Connectome> {
-    let dir = dir.as_ref();
-    let neurons = find(dir, "neurons")?;
-    let classification = find(dir, "classification")?;
-    let connections = find(dir, "connections")?;
-    import(&neurons, &classification, &connections, opts)
+/// The input files of one import.
+#[derive(Clone, Debug)]
+pub struct Files {
+    pub neurons: PathBuf,
+    pub classification: PathBuf,
+    pub connections: PathBuf,
+    pub cell_types: Option<PathBuf>,
 }
 
-pub fn import(neurons: &Path, classification: &Path, connections: &Path, opts: &ImportOptions) -> Result<Connectome> {
+impl Files {
+    pub fn find(dir: &Path) -> Result<Files> {
+        let need = |stems: &[&str]| {
+            find(dir, stems).ok_or_else(|| {
+                anyhow!("no {}.csv or .csv.gz in {} (see docs/data.md)", stems.join(" or "), dir.display())
+            })
+        };
+        Ok(Files {
+            neurons: need(&["neurons"])?,
+            classification: need(&["classification"])?,
+            connections: need(&["connections", "connections_princeton"])?,
+            cell_types: find(dir, &["consolidated_cell_types", "cell_types"]),
+        })
+    }
+}
+
+pub fn import_dir(dir: impl AsRef<Path>, opts: &ImportOptions) -> Result<Connectome> {
+    import(&Files::find(dir.as_ref())?, opts)
+}
+
+pub fn import(files: &Files, opts: &ImportOptions) -> Result<Connectome> {
+    let (neurons, classification, connections) = (&files.neurons, &files.classification, &files.connections);
     // Neurons and transmitters.
     let mut index: HashMap<i64, u32> = HashMap::new();
     let mut root_id = Vec::new();
@@ -65,7 +92,26 @@ pub fn import(neurons: &Path, classification: &Path, connections: &Path, opts: &
         bail!("{} has no neurons", neurons.display());
     }
 
-    // Cell types, super classes and sides.
+    // Cell types from the separate file, if there is one.
+    let mut named: Vec<Option<String>> = vec![None; n];
+    if let Some(path) = &files.cell_types {
+        let mut rdr = reader(path)?;
+        let h = Header::new(&mut rdr, path)?;
+        let c_id = h.col("root_id")?;
+        let c_type = h
+            .opt("primary_type")
+            .or(h.opt("cell_type"))
+            .ok_or_else(|| anyhow!("{} has neither a primary_type nor a cell_type column", path.display()))?;
+        for rec in rdr.records() {
+            let rec = rec?;
+            let id: i64 = rec[c_id].parse()?;
+            if let Some(&i) = index.get(&id) {
+                named[i as usize] = non_empty(&rec[c_type]).map(str::to_string);
+            }
+        }
+    }
+
+    // Super classes, sides, and cell types from the classification file.
     let mut types = Interner::default();
     let mut supers = Interner::default();
     let mut cell_type = vec![u32::MAX; n];
@@ -76,7 +122,7 @@ pub fn import(neurons: &Path, classification: &Path, connections: &Path, opts: &
         let h = Header::new(&mut rdr, classification)?;
         let c_id = h.col("root_id")?;
         let c_super = h.col("super_class")?;
-        let c_type = h.col("cell_type")?;
+        let c_type = h.opt("cell_type");
         let c_hemi = h.opt("hemibrain_type");
         let c_side = h.opt("side");
         for rec in rdr.records() {
@@ -85,9 +131,11 @@ pub fn import(neurons: &Path, classification: &Path, connections: &Path, opts: &
             let Some(&i) = index.get(&id) else { continue };
             let i = i as usize;
             let sup = non_empty(&rec[c_super]).unwrap_or("unknown");
-            let ty = non_empty(&rec[c_type])
-                .or_else(|| c_hemi.and_then(|c| non_empty(&rec[c])))
-                .map(str::to_string)
+            let col = |c: Option<usize>| c.and_then(|c| rec.get(c)).and_then(non_empty).map(str::to_string);
+            let ty = named[i]
+                .take()
+                .or_else(|| col(c_type))
+                .or_else(|| col(c_hemi))
                 // Untyped neurons share one type per super class.
                 .unwrap_or_else(|| format!("untyped:{sup}"));
             cell_type[i] = types.get(&ty);
@@ -99,10 +147,12 @@ pub fn import(neurons: &Path, classification: &Path, connections: &Path, opts: &
     for i in 0..n {
         if cell_type[i] == u32::MAX {
             unclassified += 1;
-            cell_type[i] = types.get("untyped:unknown");
+            let ty = named[i].take().unwrap_or_else(|| "untyped:unknown".into());
+            cell_type[i] = types.get(&ty);
             super_class[i] = supers.get("unknown") as u16;
         }
     }
+    let untyped = cell_type.iter().filter(|&&t| types.names[t as usize].starts_with("untyped:")).count();
 
     // Connections: sum over neuropils, then threshold, then sign by presynaptic transmitter.
     let mut triples: Vec<(u32, u32, f32)> = Vec::new();
@@ -137,11 +187,13 @@ pub fn import(neurons: &Path, classification: &Path, connections: &Path, opts: &
         super_classes: supers.names,
         csr,
         provenance: format!(
-            "source=flywire min_syn={} modulatory_sign={} pairs_before_threshold={} unclassified_neurons={} rows_with_unknown_neurons={}",
+            "source=flywire min_syn={} modulatory_sign={} pairs_before_threshold={} unclassified_neurons={} untyped_neurons={} cell_types_file={} rows_with_unknown_neurons={}",
             opts.min_syn,
             opts.modulatory_sign,
             merged.nnz(),
             unclassified,
+            untyped,
+            files.cell_types.is_some(),
             skipped
         ),
     };
@@ -149,14 +201,9 @@ pub fn import(neurons: &Path, classification: &Path, connections: &Path, opts: &
     Ok(c)
 }
 
-fn find(dir: &Path, stem: &str) -> Result<PathBuf> {
-    for ext in ["csv.gz", "csv"] {
-        let p = dir.join(format!("{stem}.{ext}"));
-        if p.exists() {
-            return Ok(p);
-        }
-    }
-    bail!("no {stem}.csv or {stem}.csv.gz in {} (see docs/data.md)", dir.display())
+/// First existing `{stem}.csv.gz` or `{stem}.csv`, trying stems in order.
+fn find(dir: &Path, stems: &[&str]) -> Option<PathBuf> {
+    stems.iter().flat_map(|stem| ["csv.gz", "csv"].map(|ext| dir.join(format!("{stem}.{ext}")))).find(|p| p.exists())
 }
 
 fn reader(path: &Path) -> Result<csv::Reader<Box<dyn Read>>> {
@@ -226,5 +273,37 @@ mod tests {
         assert_eq!(c.cell_types[c.neurons.cell_type[2] as usize], "untyped:unknown");
         assert_eq!(c.neurons.side[0], Side::Left);
         assert!(c.provenance.contains("rows_with_unknown_neurons=1"));
+    }
+
+    #[test]
+    fn reads_types_from_separate_file_and_princeton_name() {
+        let dir = std::env::temp_dir().join(format!("flyplay-fw2-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("neurons.csv"), "root_id,group,nt_type\n10,x,ACH\n20,x,GLUT\n30,x,ACH\n").unwrap();
+        // The current Codex classification has no cell_type column.
+        std::fs::write(
+            dir.join("classification.csv"),
+            "root_id,flow,super_class,class,sub_class,hemilineage,side,nerve\n\
+             10,afferent,sensory,visual,,,left,\n20,intrinsic,optic,,,,right,\n30,intrinsic,central,,,,left,\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("consolidated_cell_types.csv"),
+            "root_id,primary_type,additional_type(s)\n10,R7,\n20,Mi1,Mi1a\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("connections_princeton.csv"),
+            "pre_root_id,post_root_id,neuropil,syn_count,nt_type\n10,20,ME_L,9,ACH\n",
+        )
+        .unwrap();
+        let c = import_dir(&dir, &ImportOptions::default()).unwrap();
+        std::fs::remove_dir_all(&dir).ok();
+
+        let ty = |i: usize| c.cell_types[c.neurons.cell_type[i] as usize].as_str();
+        assert_eq!((ty(0), ty(1), ty(2)), ("R7", "Mi1", "untyped:central"));
+        assert_eq!(c.select(&["R7".into()], Some(Side::Left)), vec![0]);
+        assert_eq!(c.csr.nnz(), 1);
+        assert!(c.provenance.contains("untyped_neurons=1 cell_types_file=true"));
     }
 }

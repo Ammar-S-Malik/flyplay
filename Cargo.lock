@@ -123,6 +123,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "flyplay-train"
+version = "0.1.0"
+dependencies = [
+ "flyplay-brain",
+ "flyplay-connectome",
+ "flyplay-snake",
+ "flyplay-vision",
+ "rand",
+ "rand_chacha",
+]
+
+[[package]]
 name = "flyplay-vision"
 version = "0.1.0"
 dependencies = [

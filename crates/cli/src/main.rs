@@ -1,6 +1,7 @@
 //! `flyplay`: build graphs, check the simulator, and play Snake.
 
 mod config;
+mod diagnose;
 mod play;
 
 use std::path::PathBuf;
@@ -76,6 +77,15 @@ enum Cmd {
         #[arg(long, default_value_t = 60)]
         ticks: u32,
     },
+    /// Trace the signal from the eyes to the steering neurons under fixed images.
+    Diagnose {
+        #[arg(long, default_value = "configs/real.toml")]
+        config: PathBuf,
+        #[arg(long)]
+        graph: Option<PathBuf>,
+        #[arg(long, default_value_t = 40)]
+        ticks: u32,
+    },
     /// Play many games and report the score.
     Play {
         #[arg(long, default_value = "configs/real.toml")]
@@ -126,6 +136,7 @@ fn main() -> Result<()> {
         }
         Cmd::Stats { graph, batch, steps } => stats(&graph, &batch, steps)?,
         Cmd::Probe { config, graph, ticks } => play::probe(&config::load(&config)?, graph.as_deref(), ticks)?,
+        Cmd::Diagnose { config, graph, ticks } => diagnose::diagnose(&config::load(&config)?, graph.as_deref(), ticks)?,
         Cmd::Play { config, graph, random, games, held_out } => {
             play::play(&config::load(&config)?, graph.as_deref(), random, games, held_out)?
         }

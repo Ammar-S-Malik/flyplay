@@ -170,6 +170,22 @@ enum Cmd {
         #[arg(long)]
         init: Option<PathBuf>,
     },
+    /// Body milestone 2: a still pillar on one side, seen through the compound eyes, and the
+    /// steering neurons' response.
+    BodyEye {
+        #[arg(long, default_value = "configs/body.toml")]
+        config: PathBuf,
+        #[arg(long)]
+        graph: Option<PathBuf>,
+        #[arg(long, default_value_t = 30)]
+        ticks: u32,
+        /// Pillar distance ahead, mm.
+        #[arg(long, default_value_t = 6.0)]
+        distance: f32,
+        /// Pillar offset to the side, mm.
+        #[arg(long, default_value_t = 4.0)]
+        offset: f32,
+    },
     /// Drive simulated fly bodies with random drives and time them (FlyGym).
     BodySpeed {
         /// Numbers of flies to time, each in its own worker process.
@@ -195,6 +211,9 @@ enum ControlKind {
 
 fn main() -> Result<()> {
     match Cli::parse().cmd {
+        Cmd::BodyEye { config, graph, ticks, distance, offset } => {
+            body::eye_probe(&config::load(&config)?, graph.as_deref(), ticks, distance, offset)?
+        }
         Cmd::BodySpeed { flies, decisions, no_vision, exact } => body::speed(&flies, decisions, !no_vision, exact)?,
         Cmd::Import { dir, out, min_syn, modulatory_sign } => {
             let t = Instant::now();

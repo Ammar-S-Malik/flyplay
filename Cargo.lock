@@ -279,6 +279,8 @@ name = "flyplay-vision"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "csv",
+ "flate2",
  "flyplay-connectome",
  "serde",
 ]

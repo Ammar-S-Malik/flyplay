@@ -1,0 +1,26 @@
+# The fly body (NeuroMechFly v2 through FlyGym): compound eyes mapped column by column
+# onto FlyWire's R7 and R8, steering read from DNa01/DNa02. See docs/body-plan.md.
+# Needs the Python side (`uv sync` in python/) and data/flywire/column_assignment.csv.gz.
+
+[graph]
+path = "data/flywire.bin"
+lesion_types = []
+
+[brain]
+steps_per_tick = 10
+gain = 4.0
+normalize_input = true
+
+[eye]
+types = ["R7", "R8"]
+
+[readout]
+steering_types = ["DNa01", "DNa02"]
+ipsilateral = true
+
+[body]
+# Seconds of fly time per decision.
+decision = 0.05
+# Bright pillars: the eye-to-steering response follows light, so a bright pillar on one
+# side raises that side's DNa01/DNa02 (docs/notes/2026-12-10-body-eye.md).
+pillar_shade = 1.0

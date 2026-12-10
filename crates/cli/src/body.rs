@@ -3,8 +3,14 @@
 
 use std::time::Instant;
 
+use std::path::Path;
+
 use anyhow::Result;
 use flyplay_body::{turned, BodyConfig, BodyEnv};
+use flyplay_brain::{Brain, Params, Readout};
+use flyplay_vision::compound::CompoundEye;
+
+use crate::config::Config;
 use rand::{Rng, SeedableRng};
 use rand_chacha::ChaCha8Rng;
 
@@ -48,5 +54,74 @@ pub fn speed(flies: &[usize], decisions: usize, vision: bool, exact: bool) -> Re
             n as f64 * fly_s / secs,
         );
     }
+    Ok(())
+}
+
+/// Milestone 2 gate: the fly stands still with a dark pillar ahead-left, ahead-right,
+/// dead ahead or nowhere; its compound eyes drive the connectome through the column
+/// map, and DNa01/DNa02 are read on each side, as step 3 of
+/// docs/notes/2026-12-09-steering-diagnosis.md did with Doom-like images.
+pub fn eye_probe(cfg: &Config, graph: Option<&Path>, ticks: u32, distance: f32, offset: f32) -> Result<()> {
+    let path = graph.unwrap_or(&cfg.graph.path);
+    let c = flyplay_connectome::load(path)?;
+    let eye = CompoundEye::new(&c, &cfg.eye)?;
+    for (e, name) in ["left", "right"].iter().enumerate() {
+        let (used, cols, dist) = eye.report[e];
+        println!(
+            "{name} eye: {} ommatidia onto {used} of {cols} FlyWire columns (mean match distance {dist:.2} sd)",
+            eye.per_eye
+        );
+    }
+    println!("photoreceptors driven: {} ({:?})", eye.neurons(), cfg.eye.types);
+    let readout = Readout::new(&c, cfg.readout.clone())?;
+    let scenes: [(&str, Option<[f32; 3]>); 4] = [
+        ("none", None),
+        ("ahead-left", Some([distance, offset, 1.0])),
+        ("ahead-right", Some([distance, -offset, 1.0])),
+        ("dead ahead", Some([distance, 0.0, 1.0])),
+    ];
+    let base = cfg.body.clone().unwrap_or_default();
+    let mut views = vec![];
+    for (_, p) in &scenes {
+        let bc = BodyConfig { vision: true, pillars: p.iter().copied().collect(), ..base.clone() };
+        let mut env = BodyEnv::new(&bc, 1)?;
+        env.reset_each(&[0]);
+        env.step(&[[0.0, 0.0]]); // stand still for one decision
+        views.push(env.eyes(0).to_vec());
+    }
+    let bs = scenes.len();
+    let mut brain = Brain::new(&c, cfg.brain.clone(), bs);
+    brain.lesion(&c.select(&cfg.graph.lesion_types, None));
+    let params = Params::uniform(c.n_cell_types(), bs, &cfg.brain);
+    brain.reset();
+    for (b, v) in views.iter().enumerate() {
+        eye.apply(v, &mut brain.ext, bs, b);
+    }
+    let mean = |ns: &[u32], b: usize, brain: &Brain| {
+        ns.iter().map(|&i| brain.rate(i as usize, b)).sum::<f32>() / ns.len().max(1) as f32
+    };
+    println!(
+        "\nsteering neurons, mean rate left / right (gain {}); pillar {distance} mm ahead, {offset} mm aside",
+        cfg.brain.gain
+    );
+    print!("{:>5}", "tick");
+    for (name, _) in &scenes {
+        print!(" | {name:^19}");
+    }
+    println!(" | L−R minus none: ahead-left, ahead-right");
+    for t in 0..ticks {
+        brain.tick(&params);
+        if t < 6 || (t + 1) % 5 == 0 {
+            print!("{t:>5}");
+            let mut d = vec![];
+            for b in 0..bs {
+                let (l, r) = (mean(&readout.left, b, &brain), mean(&readout.right, b, &brain));
+                d.push(l - r);
+                print!(" | {l:.5} / {r:.5}");
+            }
+            println!(" | {:+.6}, {:+.6}", d[1] - d[0], d[2] - d[0]);
+        }
+    }
+    println!("\n(ipsilateral steering: a pillar on the left should raise L−R above the no-pillar scene, and on the right lower it)");
     Ok(())
 }

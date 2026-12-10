@@ -4,10 +4,12 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
+use flyplay_body::BodyConfig;
 use flyplay_brain::{BrainConfig, ReadoutConfig};
 use flyplay_doom::DoomConfig;
 use flyplay_snake::{GameConfig, View, TRAIN_LAYOUTS};
 use flyplay_train::es::EsConfig;
+use flyplay_vision::compound::EyeConfig;
 use flyplay_vision::VisionConfig;
 use serde::Deserialize;
 
@@ -22,6 +24,10 @@ pub struct Config {
     pub view: View,
     /// Play Doom (through ViZDoom) instead of Snake. `game` and `view` are then unused.
     pub doom: Option<DoomConfig>,
+    /// Drive a simulated fly body (FlyGym) instead of a game.
+    pub body: Option<BodyConfig>,
+    /// The body's compound eyes mapped onto FlyWire photoreceptors.
+    pub eye: EyeConfig,
     /// Stage A evolution strategies (`flyplay evolve`).
     pub es: EsConfig,
     pub run: RunConfig,

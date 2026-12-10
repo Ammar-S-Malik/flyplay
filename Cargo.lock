@@ -262,6 +262,7 @@ dependencies = [
  "flyplay-vision",
  "rand",
  "rand_chacha",
+ "serde",
 ]
 
 [[package]]

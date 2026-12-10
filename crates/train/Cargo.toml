@@ -1,6 +1,6 @@
 [package]
 name = "flyplay-train"
-description = "Closed-loop rollouts of brain and game (evolution strategies come later)"
+description = "Closed-loop rollouts of brain and game, and Stage A evolution strategies"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -13,3 +13,4 @@ flyplay-snake.workspace = true
 flyplay-vision.workspace = true
 rand.workspace = true
 rand_chacha.workspace = true
+serde.workspace = true

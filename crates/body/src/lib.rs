@@ -30,6 +30,11 @@ pub struct BodyConfig {
     pub pillars: Vec<[f32; 3]>,
     /// Pillar brightness, 0 (black) to 1 (white).
     pub pillar_shade: f32,
+    /// Task T1: this many pillars, placed by the episode seed 5–30 mm around the fly; a
+    /// touched pillar reappears 8–25 mm away. Pillars never collide with the fly.
+    pub roaming: usize,
+    /// Mirror the world left to right in the eyes: a control for steering by vision.
+    pub mirror: bool,
 }
 
 impl Default for BodyConfig {
@@ -43,6 +48,8 @@ impl Default for BodyConfig {
             exact: false,
             pillars: vec![],
             pillar_shade: 1.0,
+            roaming: 0,
+            mirror: false,
         }
     }
 }
@@ -61,6 +68,8 @@ pub struct BodyState {
     /// Heading in degrees, counter-clockwise from +x.
     pub heading: f32,
     pub flipped: bool,
+    /// Pillars touched in the last decision.
+    pub touched: u32,
 }
 
 struct Worker {
@@ -75,6 +84,8 @@ pub struct BodyEnv {
     /// Ommatidia per eye (0 without vision).
     per_eye: usize,
     states: Vec<BodyState>,
+    /// Pillars touched per fly since its episode started.
+    totals: Vec<u32>,
     /// Per fly: eye (L, R) × ommatidium × channel, 0–255.
     eyes: Vec<u8>,
 }
@@ -93,6 +104,8 @@ impl BodyEnv {
                 .args((!cfg.vision).then_some("--no-vision"))
                 .args(cfg.exact.then_some("--exact"))
                 .args(["--pillar-shade", &cfg.pillar_shade.to_string()])
+                .args(["--roaming", &cfg.roaming.to_string()])
+                .args(cfg.mirror.then_some("--mirror"))
                 .args(cfg.pillars.iter().flat_map(|[x, y, r]| ["--pillar".to_string(), format!("{x},{y},{r}")]))
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
@@ -120,6 +133,7 @@ impl BodyEnv {
             workers,
             per_eye,
             states: vec![BodyState::default(); n],
+            totals: vec![0; n],
             eyes: vec![0; n * 2 * per_eye * CHANNELS],
         })
     }
@@ -137,6 +151,11 @@ impl BodyEnv {
         self.states[b]
     }
 
+    /// Pillars fly `b` has touched this episode.
+    pub fn touched(&self, b: usize) -> u32 {
+        self.totals[b]
+    }
+
     /// Fly `b`'s eyes: eye (L, R) × ommatidium × channel (yellow, pale), 0–255.
     pub fn eyes(&self, b: usize) -> &[u8] {
         let n = 2 * self.per_eye * CHANNELS;
@@ -152,6 +171,7 @@ impl BodyEnv {
             self.send(k, &msg);
         }
         self.read_all();
+        self.totals.iter_mut().for_each(|t| *t = 0);
     }
 
     /// One decision for every fly: `drives[b]` is fly `b`'s left and right descending drive.
@@ -177,11 +197,13 @@ impl BodyEnv {
         let n = 2 * self.per_eye * CHANNELS;
         for k in 0..self.workers.len() {
             let rx = &mut self.workers[k].rx;
-            let mut head = [0u8; 13];
+            let mut head = [0u8; 14];
             rx.read_exact(&mut head).expect("body worker stopped (its error is above)");
             rx.read_exact(&mut self.eyes[k * n..(k + 1) * n]).expect("body worker stopped (its error is above)");
             let f = |i: usize| f32::from_le_bytes(head[i..i + 4].try_into().unwrap());
-            self.states[k] = BodyState { x: f(0), y: f(4), heading: f(8), flipped: head[12] & FLIPPED != 0 };
+            let touched = head[13] as u32;
+            self.totals[k] += touched;
+            self.states[k] = BodyState { x: f(0), y: f(4), heading: f(8), flipped: head[12] & FLIPPED != 0, touched };
         }
     }
 }
@@ -231,6 +253,42 @@ mod tests {
             eprintln!("skipping: no FlyGym environment at {}", c.python.display());
             None
         }
+    }
+
+    #[test]
+    fn walking_into_a_pillar_touches_it_and_mirror_swaps_sides() {
+        let Some(base) = cfg() else { return };
+        // T1: touches must repeat exactly on the same seed.
+        let t1 = BodyConfig { roaming: 6, ..base.clone() };
+        let mut env = BodyEnv::new(&t1, 2).unwrap();
+        let run = |env: &mut BodyEnv| {
+            env.reset_each(&[3, 3]);
+            for _ in 0..40 {
+                env.step(&[[1.0, 1.0], [0.6, 1.2]]);
+            }
+            (env.touched(0), env.touched(1), env.state(0))
+        };
+        let a = run(&mut env);
+        assert_eq!(run(&mut env), a, "T1 must repeat on the same seed");
+        drop(env);
+        // A bright pillar ahead-left: brighter left eye; mirrored, brighter right eye.
+        let lit = |mirror: bool| {
+            let c = BodyConfig { pillars: vec![[6.0, 4.0, 1.0]], mirror, ..base.clone() };
+            let mut env = BodyEnv::new(&c, 1).unwrap();
+            env.reset_each(&[0]);
+            let n = env.ommatidia_per_eye() * CHANNELS;
+            let sum = |s: &[u8]| s.iter().map(|&v| v as u64).sum::<u64>();
+            let e = env.eyes(0);
+            (sum(&e[..n]), sum(&e[n..]))
+        };
+        let (plain, mirrored) = (lit(false), lit(true));
+        // Not exact: the chequered floor and the fly's resting pose are not quite symmetric.
+        let close = |a: u64, b: u64| (a as f64 - b as f64).abs() < 0.005 * a as f64;
+        assert!(plain.0 > plain.1, "the pillar is on the left: {plain:?}");
+        assert!(
+            close(plain.0, mirrored.1) && close(plain.1, mirrored.0),
+            "mirroring swaps the eyes: {plain:?} {mirrored:?}"
+        );
     }
 
     #[test]

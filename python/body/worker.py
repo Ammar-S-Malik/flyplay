@@ -14,7 +14,7 @@ Protocol (little-endian):
   'S' f32 left f32 right  one decision with these drives
   'Q'                     quit
 Each reply: f32 x mm, f32 y mm, f32 heading degrees, u8 flags (1 flipped),
-then the ommatidia: eye (L, R) x ommatidium x channel (yellow, pale), u8 0-255.
+u8 pillars touched since the last reply, then the ommatidia: eye (L, R) x ommatidium x channel (yellow, pale), u8 0-255.
 """
 
 import argparse
@@ -31,7 +31,11 @@ CONTACTS = [f"{leg}{seg}" for leg in ("LF", "LM", "LH", "RF", "RM", "RH")
             for seg in ("Tibia", "Tarsus1", "Tarsus2", "Tarsus3", "Tarsus4", "Tarsus5")]
 
 
-def make_sim(vision: bool, timestep: float, pillars=(), shade: float = 1.0):
+ROAM_RADIUS = 1.0  # mm
+TOUCH = ROAM_RADIUS + 0.5  # the thorax this close to a pillar's axis touches it
+
+
+def make_sim(vision: bool, timestep: float, pillars=(), shade: float = 1.0, roaming: int = 0):
     from flygym_gymnasium import Fly
     from flygym_gymnasium.arena import FlatTerrain
     from flygym_gymnasium.preprogrammed import all_leg_dofs
@@ -43,17 +47,26 @@ def make_sim(vision: bool, timestep: float, pillars=(), shade: float = 1.0):
     for i, (x, y, r) in enumerate(pillars):
         # Pillars 3 mm tall, of brightness `shade`, placed relative to where the fly starts (facing +x, +y to its left).
         arena.root_element.worldbody.add(
-            "geom", name=f"pillar{i}", type="cylinder", size=(r, 1.5), pos=(x, y, 1.5), rgba=(shade, shade, shade, 1)
+            "geom", name=f"pillar{i}", type="cylinder", size=(r, 1.5), pos=(x, y, 1.5), rgba=(shade, shade, shade, 1),
+            contype=0, conaffinity=0,
+        )
+    for i in range(roaming):
+        # Task T1: pillars placed by the episode seed; they don't collide, so touching is walking up to one.
+        arena.root_element.worldbody.add(
+            "geom", name=f"roam{i}", type="cylinder", size=(ROAM_RADIUS, 1.5), pos=(1e3, 1e3, 1.5),
+            rgba=(shade, shade, shade, 1), contype=0, conaffinity=0,
         )
     return HybridTurningController(fly=fly, cameras=[], arena=arena, timestep=timestep)
 
 
 class Body:
-    def __init__(self, vision: bool, chunk: int, exact: bool, decision_s: float, timestep: float = 1e-4, pillars=(), shade: float = 1.0):
+    def __init__(self, vision: bool, chunk: int, exact: bool, decision_s: float, timestep: float = 1e-4, pillars=(), shade: float = 1.0,
+                 roaming: int = 0, mirror: bool = False):
         import mujoco
 
         self.mujoco = mujoco
-        self.sim = make_sim(vision, timestep, pillars, shade)
+        self.sim = make_sim(vision, timestep, pillars, shade, roaming)
+        self.mirror = mirror
         self.vision, self.exact = vision, exact
         self.chunk = 1 if exact else chunk
         self.steps = round(decision_s / timestep)
@@ -64,11 +77,39 @@ class Body:
         self.adh_ids = np.array(phys.bind(fly.adhesion_actuators).element_id)
         self.thorax = phys.bind(fly.thorax).element_id
         self.n_omm = fly.retina.num_ommatidia_per_eye if vision else 0
+        self.roam = [mujoco.mj_name2id(self.m, mujoco.mjtObj.mjOBJ_GEOM, f"roam{i}") for i in range(roaming)]
+        assert all(g >= 0 for g in self.roam), "roaming pillars not found in the model"
+        self.rng = np.random.default_rng(0)
+        self.touches = 0
 
     def reset(self, seed: int):
         self.sim.reset(seed=seed)
         cpg = self.sim.cpg_network
         cpg.timestep = self.sim.timestep * self.chunk
+        self.rng = np.random.default_rng(seed)
+        self.touches = 0
+        for g in self.roam:
+            self.place(g, 5.0, 30.0)
+        self.mujoco.mj_kinematics(self.m, self.d)
+
+    def place(self, g, near, far):
+        """Put pillar geom `g` at a random spot `near` to `far` mm from the fly."""
+        x, y, _ = self.d.xpos[self.thorax]
+        a = self.rng.uniform(-np.pi, np.pi)
+        r = self.rng.uniform(near, far)
+        self.m.geom_pos[g, :2] = (x + r * np.cos(a), y + r * np.sin(a))
+
+    def check_touches(self):
+        x, y, _ = self.d.xpos[self.thorax]
+        moved = False
+        for g in self.roam:
+            px, py = self.m.geom_pos[g, :2]
+            if (px - x) ** 2 + (py - y) ** 2 < TOUCH ** 2:
+                self.touches += 1
+                self.place(g, 8.0, 25.0)  # a touched pillar reappears elsewhere, like Doom's medkits
+                moved = True
+        if moved:
+            self.mujoco.mj_kinematics(self.m, self.d)
 
     def decide(self, left: float, right: float):
         sim = self.sim
@@ -91,6 +132,7 @@ class Body:
                 self.d.ctrl[self.act_ids] = joints
                 self.d.ctrl[self.adh_ids] = adhesion
                 self.mujoco.mj_step(self.m, self.d, nstep=self.chunk)
+        self.check_touches()
         return self.observe()
 
     def observe(self):
@@ -100,7 +142,8 @@ class Body:
         heading = np.degrees(np.arctan2(rot[1, 0], rot[0, 0]))
         flags = FLIPPED if rot[2, 2] < 0 else 0
         eyes = self.eyes() if self.vision else np.zeros((2, 0, 2), np.uint8)
-        return float(x), float(y), float(heading), flags, eyes
+        touches, self.touches = min(self.touches, 255), 0
+        return float(x), float(y), float(heading), flags, touches, eyes
 
     def eyes(self):
         """Render both eyes now and read each ommatidium's two channels."""
@@ -108,11 +151,12 @@ class Body:
         cfg = fly.config["vision"]
         for g in fly._geoms_to_hide:
             phys.named.model.geom_rgba[f"{fly.name}/{g}"] = [0.5, 0.5, 0.5, 0]
-        out = []
-        for side in "LR":
-            raw = phys.render(width=cfg["raw_img_width_px"], height=cfg["raw_img_height_px"],
-                              camera_id=f"{fly.name}/{side}Eye_cam")
-            out.append(fly.retina.raw_image_to_hex_pxls(np.ascontiguousarray(fly.retina.correct_fisheye(raw))))
+        raws = [phys.render(width=cfg["raw_img_width_px"], height=cfg["raw_img_height_px"],
+                            camera_id=f"{fly.name}/{side}Eye_cam") for side in "LR"]
+        if self.mirror:
+            # The world mirrored left to right: each eye sees the other eye's view, flipped.
+            raws = [raws[1][:, ::-1], raws[0][:, ::-1]]
+        out = [fly.retina.raw_image_to_hex_pxls(np.ascontiguousarray(fly.retina.correct_fisheye(raw))) for raw in raws]
         for g in fly._geoms_to_hide:
             phys.named.model.geom_rgba[f"{fly.name}/{g}"] = [0.5, 0.5, 0.5, 1]
         return (np.clip(np.array(out), 0, 1) * 255).round().astype(np.uint8)
@@ -145,8 +189,8 @@ def serve(body: Body):
             obs = body.decide(left, right)
         else:
             raise ValueError(f"unknown command {cmd!r}")
-        x, y, h, flags, eyes = obs
-        out.write(struct.pack("<fffB", x, y, h, flags) + eyes.tobytes())
+        x, y, h, flags, touches, eyes = obs
+        out.write(struct.pack("<fffBB", x, y, h, flags, touches) + eyes.tobytes())
         out.flush()
 
 
@@ -158,11 +202,14 @@ def main():
     p.add_argument("--pillar", action="append", default=[], metavar="X,Y,R",
                    help="a dark pillar at (X, Y) mm from the fly's start, radius R mm (repeatable)")
     p.add_argument("--pillar-shade", type=float, default=1.0, help="pillar brightness, 0 black to 1 white")
+    p.add_argument("--roaming", type=int, default=0, help="task T1: pillars placed by the episode seed, moved on touch")
+    p.add_argument("--mirror", action="store_true", help="mirror the world left to right in the eyes")
     p.add_argument("--decision", type=float, default=0.05, help="seconds of fly time per decision")
     a = p.parse_args()
     os.environ.setdefault("MUJOCO_GL", "egl" if sys.platform.startswith("linux") else "glfw")
     pillars = [tuple(float(v) for v in s.split(",")) for s in a.pillar]
-    serve(Body(not a.no_vision, a.chunk, a.exact, a.decision, pillars=pillars, shade=a.pillar_shade))
+    serve(Body(not a.no_vision, a.chunk, a.exact, a.decision, pillars=pillars, shade=a.pillar_shade,
+               roaming=a.roaming, mirror=a.mirror))
 
 
 if __name__ == "__main__":

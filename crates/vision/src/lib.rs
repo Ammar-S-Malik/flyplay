@@ -12,6 +12,8 @@
 //! brain still sees left versus right, brightness and how much of each half
 //! is lit, but not fine shape.
 
+pub mod compound;
+
 use flyplay_connectome::{Connectome, Side};
 use serde::{Deserialize, Serialize};
 

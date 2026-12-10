@@ -9,4 +9,6 @@ repository.workspace = true
 [dependencies]
 anyhow.workspace = true
 flyplay-connectome.workspace = true
+csv.workspace = true
+flate2.workspace = true
 serde.workspace = true

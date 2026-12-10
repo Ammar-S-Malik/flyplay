@@ -30,7 +30,49 @@ pub struct Config {
     pub eye: EyeConfig,
     /// Stage A evolution strategies (`flyplay evolve`).
     pub es: EsConfig,
+    /// The body's target input: the biggest pillar or medkit in sight drives these visual
+    /// cell types on its side, as Doodle Fly and similar demos do, instead of relying on the
+    /// compound eye alone. An engineered input, not trained.
+    pub target: Option<TargetConfig>,
     pub run: RunConfig,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct TargetConfig {
+    /// Cell types driven on the target's side (the side its bearing is on).
+    pub types: Vec<String>,
+    /// Input at full strength.
+    pub amp: f32,
+    /// Angular radius, degrees, at which the input reaches full strength; smaller (farther)
+    /// targets drive in proportion.
+    pub full_size: f32,
+    /// Within this many degrees of straight ahead, both sides get half the input.
+    pub ahead: f32,
+}
+
+impl Default for TargetConfig {
+    fn default() -> Self {
+        TargetConfig { types: vec!["LC10a".into(), "LC10d".into()], amp: 0.3, full_size: 10.0, ahead: 3.0 }
+    }
+}
+
+impl TargetConfig {
+    /// Input to the left-side and right-side neurons for a target at `bearing` (degrees, + left)
+    /// with angular radius `size` (0: none).
+    pub fn drive(&self, bearing: f32, size: f32) -> [f32; 2] {
+        if size <= 0.0 {
+            return [0.0, 0.0];
+        }
+        let a = self.amp * (size / self.full_size).min(1.0);
+        if bearing.abs() <= self.ahead {
+            [a / 2.0, a / 2.0]
+        } else if bearing > 0.0 {
+            [a, 0.0]
+        } else {
+            [0.0, a]
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize)]

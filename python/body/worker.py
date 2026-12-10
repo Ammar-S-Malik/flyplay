@@ -14,7 +14,8 @@ Protocol (little-endian):
   'S' f32 left f32 right  one decision with these drives
   'Q'                     quit
 Each reply: f32 x mm, f32 y mm, f32 heading degrees, u8 flags (1 flipped),
-u8 pillars touched since the last reply, then the ommatidia: eye (L, R) x ommatidium x channel (yellow, pale), u8 0-255.
+u8 pillars touched since the last reply, f32 target bearing degrees (+ to the left),
+f32 target angular radius degrees (0: no target in sight), then the ommatidia: eye (L, R) x ommatidium x channel (yellow, pale), u8 0-255.
 """
 
 import argparse
@@ -35,6 +36,9 @@ BODY_GEOMS = ["Thorax", "A1A2", "A3", "A4", "A5", "A6", "Head", "LEye", "REye"]
 WALL_FRICTION = 0.05  # slippery walls: sticky feet can't climb them
 ROAM_RADIUS = 1.5  # mm
 ROAM_FAR = 30.0  # a pillar left this far behind moves back near the fly
+MEDKIT_NEAR = 6.0  # mm: a medkit never appears closer than this to the fly
+MEDKIT_APART = 4.0  # mm between medkits
+TARGET_FIELD = 170.0  # degrees either side of the heading the eyes cover
 TOUCH = ROAM_RADIUS + 0.5  # the thorax this close to a pillar's axis touches it
 
 
@@ -118,10 +122,16 @@ class Body:
             body_ids = {mujoco.mj_name2id(self.m, mujoco.mjtObj.mjOBJ_GEOM, f"{fly.name}/{g}") for g in BODY_GEOMS}
             fly_side = np.where(np.isin(self.m.pair_geom1, list(walls)), self.m.pair_geom2, self.m.pair_geom1)
             self.m.pair_margin[on_wall & ~np.isin(fly_side, list(body_ids))] = -1e3
+        self.targets = [mujoco.mj_name2id(self.m, mujoco.mjtObj.mjOBJ_GEOM, f"pillar{i}") for i in range(len(pillars))]
         self.roam = [mujoco.mj_name2id(self.m, mujoco.mjtObj.mjOBJ_GEOM, f"roam{i}") for i in range(roaming)]
         assert all(g >= 0 for g in self.roam), "roaming pillars not found in the model"
         self.rng = np.random.default_rng(0)
         self.touches = 0
+        # In a Doom room, roaming pillars are medkits: they appear only on free floor
+        # (spots.txt, written next to arena.xml by `flyplay arena`).
+        self.spots = None
+        if arena_xml and roaming:
+            self.spots = np.loadtxt(os.path.join(os.path.dirname(arena_xml), "spots.txt"), ndmin=2)
 
     def reset(self, seed: int):
         self.sim.reset(seed=seed)
@@ -130,6 +140,8 @@ class Body:
         self.rng = np.random.default_rng(seed)
         self.touches = 0
         for g in self.roam:
+            self.m.geom_pos[g, :2] = (1e3, 1e3)  # out of the way while the others are placed
+        for g in self.roam:
             self.place(g, 5.0, 30.0)
         self.mujoco.mj_kinematics(self.m, self.d)
         self.frames = []  # a recording keeps only the last episode
@@ -137,6 +149,16 @@ class Body:
     def place(self, g, near, far):
         """Put pillar geom `g` at a random spot `near` to `far` mm from the fly."""
         x, y, _ = self.d.xpos[self.thorax]
+        if self.spots is not None:
+            # A medkit in a room: any free spot at least MEDKIT_NEAR from the fly and
+            # MEDKIT_APART from the other medkits (the room is too small for `far`).
+            others = np.array([self.m.geom_pos[o, :2] for o in self.roam if o != g])
+            ok = np.hypot(self.spots[:, 0] - x, self.spots[:, 1] - y) >= MEDKIT_NEAR
+            for ox, oy in others:
+                ok &= np.hypot(self.spots[:, 0] - ox, self.spots[:, 1] - oy) >= MEDKIT_APART
+            choice = self.spots[ok] if ok.any() else self.spots
+            self.m.geom_pos[g, :2] = choice[self.rng.integers(len(choice))]
+            return
         a = self.rng.uniform(-np.pi, np.pi)
         r = self.rng.uniform(near, far)
         self.m.geom_pos[g, :2] = (x + r * np.cos(a), y + r * np.sin(a))
@@ -151,7 +173,7 @@ class Body:
                 self.touches += 1
                 self.place(g, 8.0, 25.0)  # a touched pillar reappears elsewhere, like Doom's medkits
                 moved = True
-            elif d2 > ROAM_FAR ** 2:
+            elif d2 > ROAM_FAR ** 2 and self.spots is None:
                 # Keep the same density of pillars around the fly wherever it walks, so walking
                 # far away is no worse or better than staying near the start.
                 self.place(g, 10.0, 25.0)
@@ -183,6 +205,36 @@ class Body:
         self.check_touches()
         return self.observe()
 
+    def target(self, x, y, heading):
+        """The pillar or medkit that looks biggest and isn't hidden behind a wall: its bearing
+        (degrees, + to the left) and angular radius (degrees); (0, 0) if none is in sight.
+        Mirrored, the bearing flips, as the eyes do."""
+        best = (0.0, 0.0)
+        for g in self.targets + self.roam:
+            px, py = self.m.geom_pos[g, :2]
+            r = self.m.geom_size[g, 0]
+            dx, dy = px - x, py - y
+            dist = float(np.hypot(dx, dy))
+            if dist <= r + 0.1:
+                continue
+            bearing = (np.degrees(np.arctan2(dy, dx)) - heading + 180.0) % 360.0 - 180.0
+            if abs(bearing) > TARGET_FIELD:
+                continue
+            size = float(np.degrees(np.arcsin(min(1.0, r / dist))))
+            if size <= best[1]:
+                continue
+            # Hidden? Cast a ray from just outside the fly toward the pillar's near side.
+            u = np.array([dx / dist, dy / dist, 0.0])
+            start = np.array([x, y, 0.8]) + 2.0 * u
+            hit = np.zeros(1, np.int32)
+            reach = self.mujoco.mj_ray(self.m, self.d, start, u, None, 1, -1, hit)
+            if 0 <= reach < dist - r - 2.0 - 0.05 and hit[0] != g:
+                continue
+            best = (float(bearing), size)
+        if self.mirror:
+            best = (-best[0], best[1])
+        return best
+
     def observe(self):
         d = self.d
         x, y, _ = d.xpos[self.thorax]
@@ -193,7 +245,8 @@ class Body:
         if self.record:
             self.frames.append(self.frame(eyes, len(self.frames) * self.steps * self.sim.timestep))
         touches, self.touches = min(self.touches, 255), 0
-        return float(x), float(y), float(heading), flags, touches, eyes
+        bearing, size = self.target(float(x), float(y), float(heading))
+        return float(x), float(y), float(heading), flags, touches, bearing, size, eyes
 
     def frame(self, eyes, t):
         """One video frame: the follow camera, with what each eye sees inset at the top."""
@@ -271,8 +324,8 @@ def serve(body: Body):
             obs = body.decide(left, right)
         else:
             raise ValueError(f"unknown command {cmd!r}")
-        x, y, h, flags, touches, eyes = obs
-        out.write(struct.pack("<fffBB", x, y, h, flags, touches) + eyes.tobytes())
+        x, y, h, flags, touches, bearing, size, eyes = obs
+        out.write(struct.pack("<fffBBff", x, y, h, flags, touches, bearing, size) + eyes.tobytes())
         out.flush()
 
 

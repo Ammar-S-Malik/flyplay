@@ -170,7 +170,12 @@ pub fn t1(
         let mut brain = Brain::new(&c, cfg.brain.clone(), batch);
         brain.lesion(&c.select(&cfg.graph.lesion_types, None));
         let params = Params::uniform(c.n_cell_types(), batch, &cfg.brain);
-        Some((eye, readout, brain, params))
+        // The engineered target input: neurons of the target types on each side.
+        let sides = cfg.target.as_ref().map(|t| {
+            use flyplay_connectome::Side;
+            (c.select(&t.types, Some(Side::Left)), c.select(&t.types, Some(Side::Right)))
+        });
+        Some((eye, readout, brain, params, sides))
     } else {
         None
     };
@@ -186,6 +191,7 @@ pub fn t1(
     let (mut touched, mut walked, mut turning, mut signals) = (vec![], vec![], vec![], vec![]);
     let (mut closest, mut toward) = (vec![], vec![]);
     let mut signed: Vec<f64> = vec![];
+    let mut survived: Vec<f64> = vec![];
     let t0 = Instant::now();
     let mut done = 0;
     while done < episodes {
@@ -193,7 +199,7 @@ pub fn t1(
         let seeds: Vec<u64> = (0..batch as u64).map(|b| cfg.run.seed + (done as u64 + b) % episodes as u64).collect();
         env.reset_each(&seeds);
         let start: Vec<_> = (0..batch).map(|b| env.state(b)).collect();
-        if let Some((eye, readout, brain, params)) = &mut parts {
+        if let Some((eye, readout, brain, params, sides)) = &mut parts {
             brain.reset();
             readout.reset();
             // Warm up on the first view while standing still: activity climbs from zero,
@@ -203,6 +209,7 @@ pub fn t1(
             let bs = brain.batch();
             for b in 0..batch {
                 eye.apply(env.eyes(b), &mut brain.ext, bs, b);
+                target_input(cfg, sides, &env.state(b), &mut brain.ext, bs, b);
             }
             for _ in 0..WARMUP_TICKS {
                 brain.tick(params);
@@ -213,14 +220,17 @@ pub fn t1(
         }
         let mut path = vec![0.0f64; batch];
         let mut near = vec![f64::INFINITY; batch];
+        // A fly on its back is out: its score stops there (it can't right itself).
+        let mut out_at: Vec<Option<(usize, u32)>> = vec![None; batch];
         let mut steer = vec![0.0f64; batch];
         let mut last: Vec<_> = start.clone();
-        for _ in 0..decisions {
+        for k in 0..decisions {
             let s: Vec<f32> = match &mut parts {
-                Some((eye, readout, brain, params)) => {
+                Some((eye, readout, brain, params, sides)) => {
                     let bs = brain.batch();
                     for b in 0..batch {
                         eye.apply(env.eyes(b), &mut brain.ext, bs, b);
+                        target_input(cfg, sides, &env.state(b), &mut brain.ext, bs, b);
                     }
                     brain.tick(params);
                     (0..batch)
@@ -234,10 +244,17 @@ pub fn t1(
                 None if policy == Policy::Random => (0..batch).map(|_| rng.random_range(-1.0..1.0)).collect(),
                 None => vec![0.0; batch],
             };
-            let drives: Vec<[f32; 2]> = s.iter().map(|&s| bc.drives(s)).collect();
+            let drives: Vec<[f32; 2]> = s
+                .iter()
+                .enumerate()
+                .map(|(b, &s)| if out_at[b].is_some() { [0.0, 0.0] } else { bc.drives(s) })
+                .collect();
             env.step(&drives);
             for b in 0..batch {
                 let e = env.state(b);
+                if e.flipped && out_at[b].is_none() {
+                    out_at[b] = Some((k + 1, env.touched(b)));
+                }
                 path[b] += ((e.x - last[b].x).powi(2) + (e.y - last[b].y).powi(2)).sqrt() as f64;
                 steer[b] += s[b].abs() as f64 / decisions as f64;
                 if let Some([px, py]) = approach {
@@ -247,7 +264,9 @@ pub fn t1(
             }
         }
         for b in 0..n {
-            touched.push(env.touched(b) as f64);
+            let (lasted, score) = out_at[b].unwrap_or((decisions, env.touched(b)));
+            touched.push(score as f64);
+            survived.push(lasted as f64 * bc.decision as f64);
             walked.push(path[b]);
             turning.push(steer[b]);
             if let Some([_, py]) = approach {
@@ -270,6 +289,11 @@ pub fn t1(
         decisions as f32 * bc.decision,
         t0.elapsed().as_secs_f32()
     );
+    let flips = survived.iter().filter(|&&t| t < decisions as f64 * bc.decision as f64 - 1e-6).count();
+    if bc.arena.is_some() || flips > 0 {
+        let (sv, svci) = mean_ci(&survived);
+        println!("  flipped over in {flips} of {} episodes; upright for {sv:.1} ± {svci:.1} s", survived.len());
+    }
     if !closest.is_empty() {
         let (c, cci) = mean_ci(&closest);
         let (tw, twci) = mean_ci(&toward);
@@ -304,4 +328,72 @@ pub fn t1(
         );
     }
     Ok(())
+}
+
+/// The no-training route's first check: drive the neurons of `types` on one side only (as a
+/// target seen on that side would), and read the steering neurons' left-right difference.
+/// Rows: each type alone, stimulated on the left, then on the right; the difference is
+/// relative to the same brain with no stimulation.
+pub fn target_probe(cfg: &Config, graph: Option<&Path>, types: &[String], amp: f32, ticks: usize) -> Result<()> {
+    use flyplay_connectome::Side;
+    let c = flyplay_connectome::load(graph.unwrap_or(&cfg.graph.path))?;
+    let readout = Readout::new(&c, cfg.readout.clone())?;
+    let params = Params::uniform(c.n_cell_types(), 3, &cfg.brain);
+    println!(
+        "steering difference (DNa01/02 mean rate, left − right) after driving one type on one side at {amp}; \
+         relative to no drive (+ = more left activity, which steers left)"
+    );
+    println!(
+        "{:>10} {:>6} {:>6}   {:>10} {:>10} {:>10} {:>10}",
+        "type", "left", "right", "tick 2", "tick 5", "tick 10", "tick 20"
+    );
+    for t in types {
+        let left = c.select(std::slice::from_ref(t), Some(Side::Left));
+        let right = c.select(std::slice::from_ref(t), Some(Side::Right));
+        if left.is_empty() && right.is_empty() {
+            println!("{t:>10}: no neurons of this type");
+            continue;
+        }
+        // Batch member 0: no drive; 1: left side driven; 2: right side driven.
+        let mut brain = Brain::new(&c, cfg.brain.clone(), 3);
+        for _ in 0..WARMUP_TICKS {
+            brain.tick(&params);
+        }
+        for (b, ns) in [(1usize, &left), (2, &right)] {
+            for &n in ns.iter() {
+                brain.ext[n as usize * 3 + b] = amp;
+            }
+        }
+        let mut row: Vec<(f32, f32)> = vec![];
+        for k in 1..=ticks {
+            brain.tick(&params);
+            if [2, 5, 10, 20].contains(&k) {
+                let base = readout.difference(&brain, 0);
+                row.push((readout.difference(&brain, 1) - base, readout.difference(&brain, 2) - base));
+            }
+        }
+        let cells: Vec<String> = row.iter().map(|(l, r)| format!("{l:+.5}/{r:+.5}")).collect();
+        println!("{t:>10} {:>6} {:>6}   {}", left.len(), right.len(), cells.join(" "));
+    }
+    println!("(each cell: left drive / right drive. Ipsilateral steering toward the target: + / −)");
+    Ok(())
+}
+
+/// Set the engineered target input for brain `b` from its fly's state.
+fn target_input(
+    cfg: &Config,
+    sides: &Option<(Vec<u32>, Vec<u32>)>,
+    state: &flyplay_body::BodyState,
+    ext: &mut [f32],
+    batch: usize,
+    b: usize,
+) {
+    let (Some(t), Some((left, right))) = (&cfg.target, sides) else { return };
+    let [dl, dr] = t.drive(state.target_bearing, state.target_size);
+    for &n in left {
+        ext[n as usize * batch + b] = dl;
+    }
+    for &n in right {
+        ext[n as usize * batch + b] = dr;
+    }
 }

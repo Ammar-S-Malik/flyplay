@@ -39,11 +39,13 @@ pub struct ArenaConfig {
     /// Only take in sectors at the start's floor height; a step becomes a wall. On until
     /// raised floors are built.
     pub flat: bool,
+    /// Medkit spots keep at least this far from every wall, mm.
+    pub clear_mm: f32,
 }
 
 impl Default for ArenaConfig {
     fn default() -> Self {
-        ArenaConfig { units_per_mm: 16.0, radius: 768.0, wall_mm: 0.5, min_light: 96, flat: true }
+        ArenaConfig { units_per_mm: 16.0, radius: 768.0, wall_mm: 0.5, min_light: 96, flat: true, clear_mm: 2.0 }
     }
 }
 
@@ -76,6 +78,16 @@ pub struct Section {
     /// Section bounds, mm: min x, min y, max x, max y.
     pub bounds: [f32; 4],
     pub items: Vec<Item>,
+    /// Free floor on a 1 mm grid, at least `clear_mm` from every wall: where medkits can
+    /// appear.
+    pub spots: Vec<[f32; 2]>,
+}
+
+/// Distance from `p` to the segment `a`–`b`.
+fn to_segment(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let t = (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy).max(1e-9)).clamp(0.0, 1.0);
+    ((p[0] - a[0] - t * dx).powi(2) + (p[1] - a[1] - t * dy).powi(2)).sqrt()
 }
 
 /// Whether `(x, y)` is inside sector `s`: count crossings of a ray to +x over the
@@ -211,7 +223,26 @@ pub fn build(map: &Map, cfg: &ArenaConfig) -> Result<Section> {
             Item { class: format!("{:?}", t.class()), kind: t.kind, x, y }
         })
         .collect();
-    Ok(Section { sectors, walls, ceiling: ceiling / cfg.units_per_mm, bounds, items })
+    // Back from mm to map units, to test which sector a grid point is in.
+    let to_map = |x: f32, y: f32| {
+        let (mx, my) = (x * cfg.units_per_mm, y * cfg.units_per_mm);
+        (sx + c * mx + sn * my, sy - sn * mx + c * my)
+    };
+    let mut spots = vec![];
+    let mut y = bounds[1].ceil();
+    while y <= bounds[3] {
+        let mut x = bounds[0].ceil();
+        while x <= bounds[2] {
+            let (mx, my) = to_map(x, y);
+            let inside = sector_at(map, mx, my).is_some_and(|s| sectors.contains(&s));
+            if inside && walls.iter().all(|w| to_segment([x, y], w.a, w.b) >= cfg.clear_mm) {
+                spots.push([x, y]);
+            }
+            x += 1.0;
+        }
+        y += 1.0;
+    }
+    Ok(Section { sectors, walls, ceiling: ceiling / cfg.units_per_mm, bounds, items, spots })
 }
 
 /// Join walls that continue each other in a straight line with the same height and shade.
@@ -317,6 +348,13 @@ mod tests {
         assert!((west.a[1] - west.b[1]).abs() > 15.9);
         assert!((s.ceiling - 8.0).abs() < 1e-4, "128 units at 16 per mm");
         assert_eq!(s.items.len(), 2, "the medikit and the imp");
+        // Spots are on free floor: inside the room or corridor and 2 mm from any wall.
+        assert!(!s.spots.is_empty());
+        assert!(s.spots.contains(&[0.0, 0.0]), "the start is free floor");
+        for p in &s.spots {
+            assert!(s.walls.iter().all(|w| to_segment(*p, w.a, w.b) >= 2.0));
+            assert!(p[0] >= s.bounds[0] && p[0] <= s.bounds[2] && p[1] >= s.bounds[1] && p[1] <= s.bounds[3]);
+        }
         let xml = s.mjcf(&cfg);
         assert_eq!(xml.matches("<geom").count(), 9);
     }

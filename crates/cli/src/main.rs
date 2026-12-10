@@ -186,6 +186,20 @@ enum Cmd {
         #[arg(long, default_value_t = 4.0)]
         offset: f32,
     },
+    /// Drive a visual cell type on one side only and read the steering neurons: does a
+    /// target on one side turn the fly toward it, untrained?
+    TargetProbe {
+        #[arg(long, default_value = "configs/body.toml")]
+        config: PathBuf,
+        #[arg(long)]
+        graph: Option<PathBuf>,
+        #[arg(long, value_delimiter = ',', default_value = "LC10a,LC10b,LC10c,LC10d,LC9,LC12,LC4,LPLC2,LC11,LC18")]
+        types: Vec<String>,
+        #[arg(long, default_value_t = 1.0)]
+        amp: f32,
+        #[arg(long, default_value_t = 20)]
+        ticks: usize,
+    },
     /// List a WAD's maps, or summarise one: sectors, walls, things.
     Wad {
         #[arg(long, default_value = "data/freedoom2.wad")]
@@ -194,7 +208,7 @@ enum Cmd {
         map: Option<String>,
     },
     /// Build a world for the fly body from a section of a Doom map: arena.xml (MJCF) and
-    /// items.json (health and monsters, in mm).
+    /// items.json (health and monsters, in mm) and spots.txt (free floor for medkits).
     Arena {
         #[arg(long, default_value = "data/freedoom2.wad")]
         file: PathBuf,
@@ -203,6 +217,9 @@ enum Cmd {
         /// Keep sectors within this many map units of the player start.
         #[arg(long, default_value_t = 768.0)]
         radius: f32,
+        /// Doom map units per mm of fly world.
+        #[arg(long, default_value_t = 16.0)]
+        scale: f32,
         #[arg(long)]
         out: PathBuf,
     },
@@ -258,6 +275,9 @@ enum ControlKind {
 
 fn main() -> Result<()> {
     match Cli::parse().cmd {
+        Cmd::TargetProbe { config, graph, types, amp, ticks } => {
+            body::target_probe(&config::load(&config)?, graph.as_deref(), &types, amp, ticks)?
+        }
         Cmd::BodyEye { config, graph, ticks, distance, offset } => {
             body::eye_probe(&config::load(&config)?, graph.as_deref(), ticks, distance, offset)?
         }
@@ -271,7 +291,7 @@ fn main() -> Result<()> {
             body::t1(&cfg, graph.as_deref(), policy, episodes, decisions, approach.map(|a| [a[0], a[1]]))?
         }
         Cmd::Wad { file, map } => wad_info(&file, map.as_deref())?,
-        Cmd::Arena { file, map, radius, out } => arena(&file, &map, radius, &out)?,
+        Cmd::Arena { file, map, radius, scale, out } => arena(&file, &map, radius, scale, &out)?,
         Cmd::BodySpeed { flies, decisions, no_vision, exact } => body::speed(&flies, decisions, !no_vision, exact)?,
         Cmd::Import { dir, out, min_syn, modulatory_sign } => {
             let t = Instant::now();
@@ -377,9 +397,9 @@ fn wad_info(file: &Path, map: Option<&str>) -> Result<()> {
     Ok(())
 }
 
-fn arena(file: &Path, map: &str, radius: f32, out: &Path) -> Result<()> {
+fn arena(file: &Path, map: &str, radius: f32, scale: f32, out: &Path) -> Result<()> {
     let m = flyplay_wad::Wad::open(file)?.map(map)?;
-    let cfg = flyplay_arena::ArenaConfig { radius, ..Default::default() };
+    let cfg = flyplay_arena::ArenaConfig { radius, units_per_mm: scale, ..Default::default() };
     let s = flyplay_arena::build(&m, &cfg)?;
     std::fs::create_dir_all(out)?;
     std::fs::write(out.join("arena.xml"), s.mjcf(&cfg))?;
@@ -391,9 +411,12 @@ fn arena(file: &Path, map: &str, radius: f32, out: &Path) -> Result<()> {
         })
         .collect();
     std::fs::write(out.join("items.json"), format!("[\n{}\n]\n", items.join(",\n")))?;
+    // Free floor where medkits can appear, one "x y" per line, mm.
+    let spots: String = s.spots.iter().map(|[x, y]| format!("{x} {y}\n")).collect();
+    std::fs::write(out.join("spots.txt"), spots)?;
     let [x0, y0, x1, y1] = s.bounds;
     println!(
-        "{map}: {} sectors within {radius} units of the start, {} walls, ceiling {:.1} mm; {:.0} × {:.0} mm; {} health, {} monsters\nwrote {}",
+        "{map}: {} sectors within {radius} units of the start, {} walls, ceiling {:.1} mm; {:.0} × {:.0} mm; {} health, {} monsters; {} medkit spots\nwrote {}",
         s.sectors.len(),
         s.walls.len(),
         s.ceiling,
@@ -401,6 +424,7 @@ fn arena(file: &Path, map: &str, radius: f32, out: &Path) -> Result<()> {
         y1 - y0,
         s.items.iter().filter(|i| i.class == "Health").count(),
         s.items.iter().filter(|i| i.class == "Monster").count(),
+        s.spots.len(),
         out.join("arena.xml").display()
     );
     Ok(())

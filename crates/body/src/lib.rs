@@ -39,6 +39,9 @@ pub struct BodyConfig {
     pub mirror: bool,
     /// A plain grey floor instead of FlyGym's chequers.
     pub plain_floor: bool,
+    /// A room from a Doom map (`flyplay arena`): its arena.xml. With `roaming`, the pillars
+    /// are medkits on the room's free floor (spots.txt beside it), respawning on touch.
+    pub arena: Option<PathBuf>,
     /// Record the first fly's last episode as a video, from a camera following it, with
     /// both eyes' views inset.
     pub record: Option<PathBuf>,
@@ -65,6 +68,7 @@ impl Default for BodyConfig {
             roaming: 0,
             mirror: false,
             plain_floor: false,
+            arena: None,
             record: None,
             label: String::new(),
             base: 1.0,
@@ -89,6 +93,10 @@ pub struct BodyState {
     pub flipped: bool,
     /// Pillars touched in the last decision.
     pub touched: u32,
+    /// The pillar or medkit that looks biggest and isn't behind a wall: bearing in degrees
+    /// (+ to the left; flipped when mirrored) and angular radius in degrees (0: none in sight).
+    pub target_bearing: f32,
+    pub target_size: f32,
 }
 
 struct Worker {
@@ -115,6 +123,9 @@ impl BodyEnv {
         ensure!(n > 0, "need at least one fly");
         ensure!(cfg.python.exists(), "no Python at {}: run `uv sync` in python/", cfg.python.display());
         ensure!(cfg.worker.exists(), "no worker script at {}", cfg.worker.display());
+        if let Some(a) = &cfg.arena {
+            ensure!(a.exists(), "no arena at {}: build it with `flyplay arena --out <its folder>`", a.display());
+        }
         let mut workers = Vec::with_capacity(n);
         for i in 0..n {
             let record = cfg.record.as_ref().filter(|_| i == 0);
@@ -127,6 +138,7 @@ impl BodyEnv {
                 .args(["--roaming", &cfg.roaming.to_string()])
                 .args(cfg.mirror.then_some("--mirror"))
                 .args(cfg.plain_floor.then_some("--plain-floor"))
+                .args(cfg.arena.iter().flat_map(|a| ["--arena".into(), a.as_os_str().to_owned()]))
                 .args(
                     record
                         .map(|r| {
@@ -226,13 +238,21 @@ impl BodyEnv {
         let n = 2 * self.per_eye * CHANNELS;
         for k in 0..self.workers.len() {
             let rx = &mut self.workers[k].rx;
-            let mut head = [0u8; 14];
+            let mut head = [0u8; 22];
             rx.read_exact(&mut head).expect("body worker stopped (its error is above)");
             rx.read_exact(&mut self.eyes[k * n..(k + 1) * n]).expect("body worker stopped (its error is above)");
             let f = |i: usize| f32::from_le_bytes(head[i..i + 4].try_into().unwrap());
             let touched = head[13] as u32;
             self.totals[k] += touched;
-            self.states[k] = BodyState { x: f(0), y: f(4), heading: f(8), flipped: head[12] & FLIPPED != 0, touched };
+            self.states[k] = BodyState {
+                x: f(0),
+                y: f(4),
+                heading: f(8),
+                flipped: head[12] & FLIPPED != 0,
+                touched,
+                target_bearing: f(14),
+                target_size: f(18),
+            };
         }
     }
 }

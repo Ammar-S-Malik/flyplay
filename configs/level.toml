@@ -1,0 +1,55 @@
+# The fly in a Doom room (docs/doom-level-plan.md, milestone 2): the body config plus MAP01's
+# start room at 10 map units per mm, built with
+#   flyplay arena --map MAP01 --scale 10 --out data/arena/map01
+# Score it with `flyplay t1 --config configs/level.toml`.
+#
+# The fly body (NeuroMechFly v2 through FlyGym): compound eyes mapped column by column
+# onto FlyWire's R7 and R8, steering read from DNa01/DNa02. See docs/body-plan.md.
+# Needs the Python side (`uv sync` in python/) and data/flywire/column_assignment.csv.gz.
+
+[graph]
+path = "data/flywire.bin"
+lesion_types = []
+
+[brain]
+steps_per_tick = 10
+gain = 4.0
+normalize_input = true
+
+[eye]
+types = ["R7", "R8"]
+
+[readout]
+steering_types = ["DNa01", "DNa02"]
+ipsilateral = true
+# Change-based and proportional, as on Doom: steer on changes in the left-right
+# difference over a 5-decision running baseline, harder for a bigger change.
+baseline_ticks = 5.0
+threshold = 0.0001
+proportional = 0.0005
+
+[body]
+# Seconds of fly time per decision.
+decision = 0.05
+# Bright pillars: the eye-to-steering response follows light, so a bright pillar on one
+# side raises that side's DNa01/DNa02 (docs/notes/2026-12-10-body-eye.md).
+pillar_shade = 1.0
+# Medkits: bright pillars on the room's free floor, respawning elsewhere in it when reached.
+roaming = 3
+arena = "data/arena/map01/arena.xml"
+base = 1.0
+k = 0.6
+
+[run]
+batch = 16
+seed = 0
+
+[target]
+# The engineered input (no training), as in Doodle Fly: the biggest medkit in sight and not
+# behind a wall drives LC10a and LC10d (visual target neurons) on its side, stronger when it
+# looks bigger. The compound eyes still drive R7/R8 as well. `flyplay target-probe` shows the
+# untrained response: driving one side's LC10a raises that side's DNa01/DNa02.
+types = ["LC10a", "LC10d"]
+amp = 0.3
+full_size = 10.0
+ahead = 3.0

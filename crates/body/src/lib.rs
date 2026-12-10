@@ -30,8 +30,10 @@ pub struct BodyConfig {
     pub pillars: Vec<[f32; 3]>,
     /// Pillar brightness, 0 (black) to 1 (white).
     pub pillar_shade: f32,
-    /// Task T1: this many pillars, placed by the episode seed 5–30 mm around the fly; a
-    /// touched pillar reappears 8–25 mm away. Pillars never collide with the fly.
+    /// Task T1: this many pillars (radius 1.5 mm), placed by the episode seed 5–30 mm around
+    /// the fly. A touched pillar reappears 8–25 mm away, and one left more than 30 mm behind
+    /// moves back to 10–25 mm, so the density around the fly stays the same. Pillars never
+    /// collide with the fly.
     pub roaming: usize,
     /// Mirror the world left to right in the eyes: a control for steering by vision.
     pub mirror: bool,

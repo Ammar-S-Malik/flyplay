@@ -31,19 +31,34 @@ CONTACTS = [f"{leg}{seg}" for leg in ("LF", "LM", "LH", "RF", "RM", "RH")
             for seg in ("Tibia", "Tarsus1", "Tarsus2", "Tarsus3", "Tarsus4", "Tarsus5")]
 
 
-ROAM_RADIUS = 1.0  # mm
+BODY_GEOMS = ["Thorax", "A1A2", "A3", "A4", "A5", "A6", "Head", "LEye", "REye"]
+WALL_FRICTION = 0.05  # slippery walls: sticky feet can't climb them
+ROAM_RADIUS = 1.5  # mm
+ROAM_FAR = 30.0  # a pillar left this far behind moves back near the fly
 TOUCH = ROAM_RADIUS + 0.5  # the thorax this close to a pillar's axis touches it
 
 
-def make_sim(vision: bool, timestep: float, pillars=(), shade: float = 1.0, roaming: int = 0):
+def make_sim(vision: bool, timestep: float, pillars=(), shade: float = 1.0, roaming: int = 0, arena_xml=None):
     from flygym_gymnasium import Fly
     from flygym_gymnasium.arena import FlatTerrain
     from flygym_gymnasium.preprogrammed import all_leg_dofs
     from flygym_gymnasium.examples.locomotion import HybridTurningController
 
+    from flygym_gymnasium.preprogrammed import get_collision_geometries
+
+    # In a Doom room the head and body must hit walls too, not just the legs (FlyGym's default).
+    collide = get_collision_geometries("legs") + (BODY_GEOMS if arena_xml else [])
     fly = Fly(enable_adhesion=True, draw_adhesion=False, enable_vision=vision, render_raw_vision=False,
-              contact_sensor_placements=CONTACTS, actuated_joints=all_leg_dofs)
+              contact_sensor_placements=CONTACTS, actuated_joints=all_leg_dofs, floor_collisions=collide)
     arena = FlatTerrain()
+    if arena_xml:
+        # A section of a Doom map (`flyplay arena`): walls and a ceiling, added straight into the
+        # arena's world (FlyGym pairs the legs with arena geoms by name, which attaching would change).
+        import xml.etree.ElementTree as ET
+
+        for g in ET.parse(arena_xml).getroot().iter("geom"):
+            attrs = {k: (v if k in ("name", "type") else [float(t) for t in v.split()]) for k, v in g.attrib.items()}
+            arena.root_element.worldbody.add("geom", **attrs)
     for i, (x, y, r) in enumerate(pillars):
         # Pillars 3 mm tall, of brightness `shade`, placed relative to where the fly starts (facing +x, +y to its left).
         arena.root_element.worldbody.add(
@@ -61,11 +76,11 @@ def make_sim(vision: bool, timestep: float, pillars=(), shade: float = 1.0, roam
 
 class Body:
     def __init__(self, vision: bool, chunk: int, exact: bool, decision_s: float, timestep: float = 1e-4, pillars=(), shade: float = 1.0,
-                 roaming: int = 0, mirror: bool = False):
+                 roaming: int = 0, mirror: bool = False, arena_xml=None):
         import mujoco
 
         self.mujoco = mujoco
-        self.sim = make_sim(vision, timestep, pillars, shade, roaming)
+        self.sim = make_sim(vision, timestep, pillars, shade, roaming, arena_xml)
         self.mirror = mirror
         self.vision, self.exact = vision, exact
         self.chunk = 1 if exact else chunk
@@ -77,6 +92,17 @@ class Body:
         self.adh_ids = np.array(phys.bind(fly.adhesion_actuators).element_id)
         self.thorax = phys.bind(fly.thorax).element_id
         self.n_omm = fly.retina.num_ommatidia_per_eye if vision else 0
+        if arena_xml:
+            walls = {i for i in range(self.m.ngeom)
+                     if (mujoco.mj_id2name(self.m, mujoco.mjtObj.mjOBJ_GEOM, i) or "").startswith(("wall", "ceiling"))}
+            on_wall = np.isin(self.m.pair_geom2, list(walls)) | np.isin(self.m.pair_geom1, list(walls))
+            self.m.pair_friction[on_wall, :2] = WALL_FRICTION
+            # Walls stop the head and body but not the legs: legs that touch a wall push the
+            # fly up it and over onto its back. A contact margin no geometry can reach turns
+            # a leg-wall pair off (MuJoCo has no per-pair switch).
+            body_ids = {mujoco.mj_name2id(self.m, mujoco.mjtObj.mjOBJ_GEOM, f"{fly.name}/{g}") for g in BODY_GEOMS}
+            fly_side = np.where(np.isin(self.m.pair_geom1, list(walls)), self.m.pair_geom2, self.m.pair_geom1)
+            self.m.pair_margin[on_wall & ~np.isin(fly_side, list(body_ids))] = -1e3
         self.roam = [mujoco.mj_name2id(self.m, mujoco.mjtObj.mjOBJ_GEOM, f"roam{i}") for i in range(roaming)]
         assert all(g >= 0 for g in self.roam), "roaming pillars not found in the model"
         self.rng = np.random.default_rng(0)
@@ -104,9 +130,15 @@ class Body:
         moved = False
         for g in self.roam:
             px, py = self.m.geom_pos[g, :2]
-            if (px - x) ** 2 + (py - y) ** 2 < TOUCH ** 2:
+            d2 = (px - x) ** 2 + (py - y) ** 2
+            if d2 < TOUCH ** 2:
                 self.touches += 1
                 self.place(g, 8.0, 25.0)  # a touched pillar reappears elsewhere, like Doom's medkits
+                moved = True
+            elif d2 > ROAM_FAR ** 2:
+                # Keep the same density of pillars around the fly wherever it walks, so walking
+                # far away is no worse or better than staying near the start.
+                self.place(g, 10.0, 25.0)
                 moved = True
         if moved:
             self.mujoco.mj_kinematics(self.m, self.d)
@@ -202,6 +234,7 @@ def main():
     p.add_argument("--pillar", action="append", default=[], metavar="X,Y,R",
                    help="a dark pillar at (X, Y) mm from the fly's start, radius R mm (repeatable)")
     p.add_argument("--pillar-shade", type=float, default=1.0, help="pillar brightness, 0 black to 1 white")
+    p.add_argument("--arena", help="an arena.xml from `flyplay arena`: a section of a Doom map")
     p.add_argument("--roaming", type=int, default=0, help="task T1: pillars placed by the episode seed, moved on touch")
     p.add_argument("--mirror", action="store_true", help="mirror the world left to right in the eyes")
     p.add_argument("--decision", type=float, default=0.05, help="seconds of fly time per decision")
@@ -209,7 +242,7 @@ def main():
     os.environ.setdefault("MUJOCO_GL", "egl" if sys.platform.startswith("linux") else "glfw")
     pillars = [tuple(float(v) for v in s.split(",")) for s in a.pillar]
     serve(Body(not a.no_vision, a.chunk, a.exact, a.decision, pillars=pillars, shade=a.pillar_shade,
-               roaming=a.roaming, mirror=a.mirror))
+               roaming=a.roaming, mirror=a.mirror, arena_xml=a.arena))
 
 
 if __name__ == "__main__":

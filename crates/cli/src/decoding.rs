@@ -7,6 +7,9 @@
 //! - `clean`: one food cell on a blank view, at a random position.
 //! - `game`: real frames from games played with random moves, food in view.
 //!
+//! Or, with `--frames`, one set of labelled frames recorded elsewhere, such as
+//! Doom frames from `python/doom/look.py`.
+//!
 //! Each image is held for a few ticks on a fresh brain. Ridge decoders are fit
 //! on several feature sets and scored on held-out images:
 //!
@@ -18,7 +21,7 @@
 use std::path::Path;
 use std::time::Instant;
 
-use anyhow::{ensure, Result};
+use anyhow::{ensure, Context, Result};
 use flyplay_snake::{Action, Game, View};
 use flyplay_train::decode::fit_and_test;
 use rand::seq::SliceRandom;
@@ -34,7 +37,15 @@ struct Sample {
     label: f64,
 }
 
-pub fn decode(cfg: &Config, graph: Option<&Path>, gains: &[f32], n: usize, ticks: u32, seed: u64) -> Result<()> {
+pub fn decode(
+    cfg: &Config,
+    graph: Option<&Path>,
+    frames: Option<&Path>,
+    gains: &[f32],
+    n: usize,
+    ticks: u32,
+    seed: u64,
+) -> Result<()> {
     let c = flyplay_connectome::load(graph.unwrap_or(&cfg.graph.path))?;
     let descending: Vec<u32> = {
         let idx = c.super_classes.iter().position(|s| s == "descending");
@@ -43,13 +54,16 @@ pub fn decode(cfg: &Config, graph: Option<&Path>, gains: &[f32], n: usize, ticks
     ensure!(!descending.is_empty(), "graph has no neurons of super class 'descending'");
 
     let mut rng = ChaCha8Rng::seed_from_u64(seed);
-    let sets = [("clean", clean_images(&cfg.view, n, &mut rng)), ("game", game_images(cfg, n, &mut rng))];
-    println!(
-        "{} descending neurons; {} clean and {} game images; {ticks} ticks per image\n",
-        descending.len(),
-        sets[0].1.len(),
-        sets[1].1.len()
-    );
+    let sets: Vec<(&str, Vec<Sample>)> = match frames {
+        Some(path) => {
+            let mut s = load_frames(path, cfg.view.size)?;
+            s.shuffle(&mut rng);
+            vec![("recorded", s)]
+        }
+        None => vec![("clean", clean_images(&cfg.view, n, &mut rng)), ("game", game_images(cfg, n, &mut rng))],
+    };
+    let counts: Vec<String> = sets.iter().map(|(name, s)| format!("{} {name}", s.len())).collect();
+    println!("{} descending neurons; {} images; {ticks} ticks per image\n", descending.len(), counts.join(" and "));
 
     for (name, samples) in &sets {
         let pixels: Vec<Vec<f32>> = samples.iter().map(|s| s.image.clone()).collect();
@@ -115,6 +129,26 @@ fn simulate(
         }
     }
     Ok((dn, st, rule_hits as f64 / samples.len() as f64, active / samples.len() as f32))
+}
+
+/// Labelled frames recorded elsewhere (e.g. `python/doom/look.py`):
+/// `FLYFRAME`, then `u32` count and `u32` side (little-endian), then per frame
+/// `side²` grey bytes (row-major) and one `i8` label (−1 left, +1 right).
+fn load_frames(path: &Path, side: usize) -> Result<Vec<Sample>> {
+    let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
+    ensure!(bytes.len() >= 16 && &bytes[..8] == b"FLYFRAME", "{} is not a FLYFRAME file", path.display());
+    let n = u32::from_le_bytes(bytes[8..12].try_into()?) as usize;
+    let s = u32::from_le_bytes(bytes[12..16].try_into()?) as usize;
+    ensure!(s == side, "frames are {s}x{s} but the view is {side}x{side}");
+    let rec = s * s + 1;
+    ensure!(bytes.len() == 16 + n * rec, "{} has the wrong length for {n} frames", path.display());
+    Ok(bytes[16..]
+        .chunks_exact(rec)
+        .map(|r| Sample {
+            image: r[..s * s].iter().map(|&v| v as f32 / 255.0).collect(),
+            label: (r[s * s] as i8).signum() as f64,
+        })
+        .collect())
 }
 
 fn clean_images(view: &View, n: usize, rng: &mut ChaCha8Rng) -> Vec<Sample> {

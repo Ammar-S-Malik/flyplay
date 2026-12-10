@@ -84,6 +84,10 @@ enum Cmd {
         config: PathBuf,
         #[arg(long)]
         graph: Option<PathBuf>,
+        /// Labelled frames recorded elsewhere (FLYFRAME file, e.g. from python/doom/look.py)
+        /// instead of generated Snake images.
+        #[arg(long)]
+        frames: Option<PathBuf>,
         /// Comma-separated uniform gains to test.
         #[arg(long, default_value = "1,2,4,8,16", value_delimiter = ',')]
         gain: Vec<f32>,
@@ -156,8 +160,8 @@ fn main() -> Result<()> {
         Cmd::Stats { graph, batch, steps } => stats(&graph, &batch, steps)?,
         Cmd::Probe { config, graph, ticks } => play::probe(&config::load(&config)?, graph.as_deref(), ticks)?,
         Cmd::Diagnose { config, graph, ticks } => diagnose::diagnose(&config::load(&config)?, graph.as_deref(), ticks)?,
-        Cmd::Decode { config, graph, gain, images, ticks, seed } => {
-            decoding::decode(&config::load(&config)?, graph.as_deref(), &gain, images, ticks, seed)?
+        Cmd::Decode { config, graph, frames, gain, images, ticks, seed } => {
+            decoding::decode(&config::load(&config)?, graph.as_deref(), frames.as_deref(), &gain, images, ticks, seed)?
         }
         Cmd::Play { config, graph, random, games, held_out } => {
             play::play(&config::load(&config)?, graph.as_deref(), random, games, held_out)?

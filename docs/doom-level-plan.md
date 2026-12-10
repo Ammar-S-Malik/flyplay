@@ -14,7 +14,7 @@ The [body plan](body-plan.md) is now a source of parts for this demo, not a path
 | WAD parser and one Freedoom room | Done: MAP01's start room loads; walls stop the fly, but walking head-on into one tips it over backward ([room notes](notes/2026-12-10-level-room.md)) |
 | Recording | A chase camera with both eyes inset: `flyplay t1 --record` |
 
-What this means for the plan: the untrained brain's pillar signal is about the size of its own noise, so **training is on the critical path**, and it now happens in the level itself.
+What this means for the plan: the untrained compound eye's pillar signal is about the size of the brain's own noise, and training would take a week or more of nights on this PC. So the demo takes **the no-training route** (below): engineered inputs to the visual neurons that fly brains use for these behaviors, with the untrained connectome doing everything from there. Training stays as a later option.
 
 ## What the film shows
 
@@ -81,9 +81,23 @@ Three views, composed into one video:
 
 The **lesion switchboard** is a list of cell types with on/off toggles, using the brain's existing lesion support; set from the config for recorded runs.
 
-## Training in the level
+## The no-training route
 
-The old plan trained on simple arenas and only scored in the level. That changes: the untrained steering is too weak to transfer, and a small Doom room is cheap enough to train in.
+As in Doodle Fly and other fly-brain game demos, the simulator tells the brain where things are, through the visual cell types that carry that information in a real fly, and the untrained connectome does the rest:
+
+| Behavior | Engineered input | Read out | Status |
+| --- | --- | --- | --- |
+| Go to a medkit | The biggest medkit in sight, not behind a wall, drives LC10a and LC10d on its side, stronger when it looks bigger | DNa01/DNa02 left − right, change-based | Built: open loop, one side's LC10a raises that side's DNa01/02 about 1000× more than a pillar seen through the compound eye; closed loop, the fly reaches a pillar and mirrored it keeps away |
+| Back away from a wall | A wall close ahead drives a looming or obstacle cell type (LC16 is the candidate: it drives backward walking in flies) | MDN, as a negative drive on both sides | To probe |
+| Escape a monster | An expanding dark shape drives LPLC2 / LC4 | Giant fiber (DNp01) → turn and run | To probe |
+
+- The compound eyes stay connected to R7/R8; the engineered input is added to it.
+- **Honesty:** the film and the write-up say the input is engineered. The claim is narrower than "the fly sees": given where a target is, the untrained wiring turns toward it, mirroring that input sends it the wrong way, and control graphs given the same input don't.
+- **Controls still apply:** the same input to rewired and shuffled graphs, random drive, walking straight, and the mirror test.
+
+## Training in the level (later, optional)
+
+If the no-training route is too weak for some behavior, training in the room remains possible:
 
 - **Method:** evolution strategies over the brain's per-type gains plus the drive's `base` and `k`, as in Stage A of the Doom phase (which raised health gathering from 6.05 to 20.8 medkits per episode).
 - **Task:** medkits reached per episode in the room, 10 s of fly time per episode.
@@ -97,11 +111,11 @@ Don't start a step until the gate before it passes.
 
 1. **WAD parser and one room.** Done, except head-on collisions (handled in step 3).
     - *Gate: the room loads in MuJoCo, and the fly stands, walks and is stopped by walls.*
-2. **Medkits in the room, trained.** Medkit pillars from `items.json`, respawning; score the untrained graph, random drive, walking straight, and the mirror test first, then train.
+2. **Medkits in the room.** Respawning medkits on the room's free floor; the LC10 target input. Score random drive, walking straight, the real graph with and without the target input, mirrored, and control graphs.
     - Odor: add the antennae (FlyGym's odor arena) if vision alone plateaus.
-    - *Gate: the trained real graph beats the controls trained with the same budget, and mirroring its eyes hurts it; also in the held-out room.*
+    - *Gate: the real graph with the target input beats the controls given the same input, and mirroring hurts it; also in a held-out room.*
 3. **Dead end and monster.** One dead-end corridor and one scripted dark card.
-    - Backing up: MDN in the readout, as a negative drive on both sides (FlyGym's CPGs walk backward with negative drives). This also answers the head-on tip-over.
+    - Backing up: a wall-ahead input to LC16 (or whichever type the probe shows drives MDN), and MDN in the readout as a negative drive on both sides (FlyGym's CPGs walk backward with negative drives). This also answers the head-on tip-over, which flips most flies that walk straight in the room.
     - Escape: the giant fiber in the readout. FlyGym has no jump, so the escape is a fast turn-and-run first; a scripted takeoff motion later if time allows, labelled as scripted.
     - *Gate: silencing MDN and silencing the giant fiber each break their behavior, and the controls don't show them.*
 4. **Optional: learning from reward and punishment.** Dopamine learning on Kenyon cell → MBON synapses (see SuperFly64 below), with medkits as PAM reward and the monster and nukage as PPL1 punishment.
@@ -137,7 +151,7 @@ Physics sets the pace: 16 flies run at 0.74× real time with vision on ([speed n
 
 - **Map size:** one room for training; one room plus one or two corridors for the film. Every extra collision shape slows each step.
 - **Scored rows:** 32 episodes of 10 s take about 10 minutes; a full table of about 20 rows at 64 episodes is under 7 hours.
-- **Training:** about a night per graph (see Training in the level). Never two heavy runs at once on the desktop (16 GB of RAM); a many-core cloud machine is the fallback if this is too slow.
+- **Training (optional):** about a night per graph (see Training in the level). Never two heavy runs at once on the desktop (16 GB of RAM); a many-core cloud machine is the fallback if this is too slow.
 - **Film:** recorded from scored episodes, at 20 frames per second of fly time.
 
 ## Risks
@@ -164,7 +178,7 @@ Physics sets the pace: 16 flies run at 0.74× real time with vision on ([speed n
 ## Honesty notes for the write-up
 
 - The legs come from FlyGym's CPG controller, not the connectome; the brain sends steering, backing and escape commands.
-- The brain is trained (evolution strategies over gains), and so are the controls, with the same budget. The untrained real graph did not steer to pillars better than all controls.
+- The brain is not trained. Where a target is comes from the simulator, through the visual cell types that carry it in real flies; the untrained connectome turns that into steering. Through the compound eye alone, the untrained fly did not steer to pillars better than all controls.
 - Monsters move on scripted paths; the level and its things are designed. The brain decides; the scene is built.
 - Each behavior in the film comes with its score against controls and its lesion clip, not just the best take.
 

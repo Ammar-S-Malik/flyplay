@@ -199,5 +199,14 @@ pub fn play(
         summarize(&all),
         t.elapsed().as_secs_f32()
     );
+    // SuperTuxKart mixes tracks; show each, so a track that rewards one steering habit shows up.
+    if let Some(s) = &cfg.stk {
+        for (i, track) in s.tracks.iter().enumerate() {
+            let eps: Vec<EpisodeStats> = all.iter().filter(|e| e.layout as usize == i).copied().collect();
+            if !eps.is_empty() {
+                println!("  {track}: {}", summarize(&eps));
+            }
+        }
+    }
     Ok(())
 }

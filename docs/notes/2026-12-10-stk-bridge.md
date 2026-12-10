@@ -24,7 +24,8 @@ Milestone 2 of [plan.md](../plan.md): `crates/stk` (`StkEnv`), `python/stk/worke
 | Real connectome, untrained (16 games) | 107.5 ± 25.6 | 244 ± 65 |
 
 - Every baseline gets stuck within about 10–20 s; none comes near a lap (`lighthouse` is 880 m).
-- Always right has a wide interval, probably because on some tracks or starts a steady right turn follows the first curves for a while before the kart sticks (not yet checked per track). Scoring only new progress keeps circling from paying: circling karts stall out.
+- **Correction (same day): these rows overstate some scores.** Always right's wide interval was a scoring bug, not driving. On `hacienda`, when the game rescues a stuck kart near the start line it puts the kart back just behind the line with the track distance reading a whole lap more (13.5 m to 1157.3 m in one decision, kart standing still), and the worker counted that as about 1,143 m of progress. Per track, always right scored 16 m on `lighthouse`, 14 m on `zengarden` and 305 ± 252 m on `hacienda`. The worker now treats any jump of more than half a lap in one decision as a wrap and undoes it; the affected `hacienda` seeds then score 13–15 m. The corrected rows are in the [baselines notes](2026-12-10-stk-baselines.md). `flyplay play` now also prints each track's scores.
+- Scoring only new progress keeps circling from paying: circling karts stall out.
 - The untrained fly is a first run, not a result: 16 games, no controls, no mirror row, gain not swept. Milestone 3 does that properly.
 - 16 brains with 16 races ran about 85 decisions per second in all, including start-up. Measure it properly in milestone 3 before planning Stage A's budget.
 

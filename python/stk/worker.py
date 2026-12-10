@@ -74,6 +74,8 @@ def main() -> None:
     world = pystk2.WorldState()
     race = None
     length = 1.0
+    offset = 0.0  # whole laps added to the engine's distance to keep progress continuous
+    last_raw: float | None = None
     best = 0.0
     since_best = 0
     over = True
@@ -103,10 +105,22 @@ def main() -> None:
             )
 
     def progress() -> float:
-        """Metres along the track from the start line. Before the kart first crosses the line it
-        reads about minus one lap; shift that so progress is continuous through the line."""
+        """Metres along the track from the start line, kept continuous. Before the kart first
+        crosses the line the engine reads about minus one lap. And when the game rescues a stuck
+        kart near the line it can put it back just behind the line with the distance reading a
+        whole lap more (seen on hacienda: 13.5 m to 1157.3 m in one decision, with the kart
+        standing still). A kart covers a few metres per decision, so any jump of more than half
+        a lap is a wrap: undo it."""
+        nonlocal offset, last_raw
         d = float(world.karts[0].overall_distance)
-        return d + length if d < -length / 2 else d
+        if last_raw is None:
+            offset = length if d < -length / 2 else 0.0
+        elif d - last_raw > length / 2:
+            offset -= length
+        elif d - last_raw < -length / 2:
+            offset += length
+        last_raw = d
+        return d + offset
 
     def image() -> bytes:
         frame = np.asarray(race.render_data[0].image)
@@ -115,7 +129,7 @@ def main() -> None:
         return game.squash(frame, a.side).tobytes()
 
     def start(seed: int) -> None:
-        nonlocal race, length, best, since_best, over, rec
+        nonlocal race, length, best, since_best, over, rec, last_raw
         save()
         if race is not None:
             race.stop()
@@ -129,6 +143,7 @@ def main() -> None:
         track = pystk2.Track()
         track.update()
         length = float(track.length)
+        last_raw = None
         # The countdown: the kart can't move yet, and accelerating early is penalised.
         world.update()
         while world.time <= 0:
@@ -144,6 +159,7 @@ def main() -> None:
             race.step(pystk2.Action(steer=steer, acceleration=1.0))
             world.update()
             note("jitter", steer)
+            progress()  # track every step, so no wrap is missed
         world.update()
         best, since_best, over = progress(), 0, False
 

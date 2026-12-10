@@ -176,12 +176,7 @@ struct Header {
 
 impl Header {
     fn new(rdr: &mut csv::Reader<Box<dyn Read>>, path: &Path) -> Result<Header> {
-        let cols = rdr
-            .headers()?
-            .iter()
-            .enumerate()
-            .map(|(i, s)| (s.trim().to_ascii_lowercase(), i))
-            .collect();
+        let cols = rdr.headers()?.iter().enumerate().map(|(i, s)| (s.trim().to_ascii_lowercase(), i)).collect();
         Ok(Header { cols, file: path.display().to_string() })
     }
 

@@ -9,6 +9,7 @@
 //! graphs built from it and small synthetic graphs for tests, so every
 //! condition runs through the same code.
 
+pub mod controls;
 pub mod flywire;
 mod io;
 
@@ -197,11 +198,7 @@ impl Connectome {
     }
 
     pub fn cell_type_index(&self) -> HashMap<&str, u32> {
-        self.cell_types
-            .iter()
-            .enumerate()
-            .map(|(i, s)| (s.as_str(), i as u32))
-            .collect()
+        self.cell_types.iter().enumerate().map(|(i, s)| (s.as_str(), i as u32)).collect()
     }
 
     /// Neurons whose cell type is in `types` and whose side is `side`
@@ -212,8 +209,7 @@ impl Connectome {
         let mut out: Vec<u32> = (0..self.n_neurons() as u32)
             .filter(|&i| {
                 let i = i as usize;
-                wanted.contains(&self.neurons.cell_type[i])
-                    && side.is_none_or(|s| self.neurons.side[i] == s)
+                wanted.contains(&self.neurons.cell_type[i]) && side.is_none_or(|s| self.neurons.side[i] == s)
             })
             .collect();
         out.sort_by_key(|&i| self.neurons.root_id[i as usize]);
@@ -228,7 +224,11 @@ impl Connectome {
             nb.cell_type.len() == n && nb.super_class.len() == n && nb.side.len() == n && nb.nt.len() == n,
             "neuron annotation lengths disagree"
         );
-        anyhow::ensure!(self.csr.row_ptr.len() == n + 1, "row_ptr has {} entries for {n} neurons", self.csr.row_ptr.len());
+        anyhow::ensure!(
+            self.csr.row_ptr.len() == n + 1,
+            "row_ptr has {} entries for {n} neurons",
+            self.csr.row_ptr.len()
+        );
         anyhow::ensure!(self.csr.col.len() == self.csr.w.len(), "col and w lengths differ");
         anyhow::ensure!(*self.csr.row_ptr.last().unwrap() as usize == self.csr.nnz(), "row_ptr end != nnz");
         anyhow::ensure!(self.csr.row_ptr.windows(2).all(|w| w[0] <= w[1]), "row_ptr not monotone");

@@ -161,7 +161,7 @@ Don't start a step until the gate before it passes.
 1. **Game and timing.** pystk2 installed with its DLL pack and game data, a headless race, the speed check.
     - *Gate: decisions per second for 1, 8 and 16 workers (done, above); progress, laps and on-road readings agree with what the rendered view shows on a recorded AI lap (checked by eye on `lighthouse`: an 880 m lap, distance rising at the kart's speed; repeat on the chosen training tracks).*
 2. **Bridge.** `crates/stk`, `python/stk/worker.py`, `configs/stk.toml`; random, straight, always-left and always-right rows.
-    - *Gate: `flyplay play --config configs/stk.toml --random` runs end to end; Snake's output is unchanged.*
+    - *Gate: `flyplay play --config configs/stk.toml --random` runs end to end; Snake's output is unchanged.* Passed 2026-12-10, with `--turn straight|left|right` for the fixed rows ([notes](notes/2026-12-10-stk-bridge.md)).
 3. **Untrained fly against controls.** Gain sweep on SuperTuxKart frames (1.5 to 4), then the real graph, 10 controls, mirror rows.
     - *Gate: the real graph beats random moves, and mirroring hurts it but not the controls.*
     - If the untrained signal is too weak: the engineered-input route from the Doom-level work (the road edge ahead drives LC10a/LC10d on its side), labelled as engineered in every result.

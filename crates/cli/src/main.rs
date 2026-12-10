@@ -123,7 +123,10 @@ enum Cmd {
         random: bool,
         #[arg(long, default_value_t = 64)]
         games: usize,
-        /// Play the held-out layouts K-O instead of the config's.
+        /// Always make this turn instead of using the brain (baseline): left, straight or right.
+        #[arg(long, value_parser = ["left", "straight", "right"])]
+        turn: Option<String>,
+        /// Play the held-out layouts K-O (Snake) or held-out tracks (SuperTuxKart) instead of the config's.
         #[arg(long)]
         held_out: bool,
         /// Gains from `flyplay evolve` (best.tsv) for every brain.
@@ -351,9 +354,15 @@ fn main() -> Result<()> {
         Cmd::Decode { config, graph, frames, gain, images, ticks, seed } => {
             decoding::decode(&config::load(&config)?, graph.as_deref(), frames.as_deref(), &gain, images, ticks, seed)?
         }
-        Cmd::Play { config, graph, random, games, held_out, gains } => {
-            play::play(&config::load(&config)?, graph.as_deref(), random, games, held_out, gains.as_deref())?
-        }
+        Cmd::Play { config, graph, random, turn, games, held_out, gains } => play::play(
+            &config::load(&config)?,
+            graph.as_deref(),
+            random,
+            turn.as_deref(),
+            games,
+            held_out,
+            gains.as_deref(),
+        )?,
         Cmd::Watch { config, graph, gains, seed, episodes, live, record, label } => watch::watch(
             &config::load(&config)?,
             &watch::WatchArgs {

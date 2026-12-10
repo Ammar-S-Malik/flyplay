@@ -4,20 +4,25 @@ use std::path::Path;
 use std::time::Instant;
 
 use anyhow::{ensure, Context, Result};
-use flyplay_brain::{Brain, Params, Readout};
+use flyplay_brain::{Brain, Params, Readout, Turn, FULL_TURN};
 use flyplay_doom::DoomEnv;
 use flyplay_snake::{layout_name, HELD_OUT_LAYOUTS};
+use flyplay_stk::StkEnv;
 use flyplay_train::es::load_gains;
 use flyplay_train::{
-    play_brain, play_random, probe_brain, settled, summarize, turn_name, Agent, Env, EpisodeStats, SnakeEnv,
+    play_brain, play_fixed, play_random, probe_brain, settled, summarize, turn_name, Agent, Env, EpisodeStats, SnakeEnv,
 };
 use flyplay_vision::Retina;
 
 use crate::config::Config;
 
-/// Side of the image the game gives: Doom's eye image, or Snake's view.
+/// Side of the image the game gives: Doom's or SuperTuxKart's eye image, or Snake's view.
 fn image_side(cfg: &Config) -> usize {
-    cfg.doom.as_ref().map_or(cfg.view.size, |d| d.side)
+    match (&cfg.doom, &cfg.stk) {
+        (Some(d), _) => d.side,
+        (_, Some(s)) => s.side,
+        _ => cfg.view.size,
+    }
 }
 
 /// `n` games of whichever game the config names; Snake games play `layouts`.
@@ -34,9 +39,14 @@ pub fn check_steering(cfg: &Config) -> Result<()> {
 
 pub fn make_env(cfg: &Config, layouts: &[u32], n: usize) -> Result<Box<dyn Env>> {
     check_steering(cfg)?;
-    Ok(match &cfg.doom {
-        Some(d) => Box::new(DoomEnv::new(d, n)?),
-        None => Box::new(SnakeEnv::new(cfg.game.clone(), cfg.view.clone(), layouts.to_vec(), n)),
+    ensure!(cfg.doom.is_none() || cfg.stk.is_none(), "a config can have [doom] or [stk], not both");
+    Ok(match (&cfg.doom, &cfg.stk) {
+        (Some(d), _) => Box::new(DoomEnv::new(d, n)?),
+        (_, Some(s)) => {
+            let s = flyplay_stk::StkConfig { proportional: cfg.readout.proportional > 0.0, ..s.clone() };
+            Box::new(StkEnv::new(&s, n)?)
+        }
+        _ => Box::new(SnakeEnv::new(cfg.game.clone(), cfg.view.clone(), layouts.to_vec(), n)),
     })
 }
 
@@ -125,42 +135,67 @@ pub fn play(
     cfg: &Config,
     graph: Option<&Path>,
     random: bool,
+    turn: Option<&str>,
     games: usize,
     held_out: bool,
     gains: Option<&Path>,
 ) -> Result<()> {
-    ensure!(!(random && gains.is_some()), "--gains has no effect with --random");
-    ensure!(!(held_out && cfg.doom.is_some()), "--held-out is for Snake layouts; Doom has none");
+    ensure!(!(random && turn.is_some()), "--random and --turn are separate baselines; pick one");
+    ensure!(!((random || turn.is_some()) && gains.is_some()), "--gains has no effect without the brain");
+    ensure!(
+        !(held_out && cfg.doom.is_some()),
+        "--held-out is for Snake layouts and SuperTuxKart tracks; Doom has none"
+    );
+    let mut cfg = cfg.clone();
+    if let (true, Some(s)) = (held_out, &mut cfg.stk) {
+        ensure!(!s.held_out.is_empty(), "--held-out needs [stk] held_out tracks");
+        s.tracks = s.held_out.clone();
+    }
+    let cfg = &cfg;
     let layouts: Vec<u32> = if held_out { HELD_OUT_LAYOUTS.collect() } else { cfg.run.layouts.clone() };
-    let names = match &cfg.doom {
-        Some(d) => format!("scenario {}", d.scenario),
-        None => format!("layouts {}", layouts.iter().map(|&l| layout_name(l)).collect::<String>()),
+    let names = match (&cfg.doom, &cfg.stk) {
+        (Some(d), _) => format!("scenario {}", d.scenario),
+        (_, Some(s)) => format!("tracks {}", s.tracks.join(",")),
+        _ => format!("layouts {}", layouts.iter().map(|&l| layout_name(l)).collect::<String>()),
     };
+    // A fixed turn at full strength: ±1 for plain readouts, ±127 for proportional ones.
+    let full: Turn = if cfg.readout.proportional > 0.0 { FULL_TURN } else { 1 };
+    let fixed: Option<Turn> = turn.map(|t| match t {
+        "left" => -full,
+        "right" => full,
+        _ => 0,
+    });
+    let brain = !random && fixed.is_none();
     let bs = cfg.run.batch.max(1);
     let rounds = games.div_ceil(bs);
     let t = Instant::now();
     let mut all: Vec<EpisodeStats> = Vec::new();
-    if random && cfg.doom.is_none() {
+    if random && cfg.doom.is_none() && cfg.stk.is_none() {
         // Snake is cheap: play every game at once.
         let mut env = make_env(cfg, &layouts, rounds * bs)?;
         all = play_random(&mut *env, cfg.run.seed, cfg.run.max_ticks);
     } else {
-        let mut agent = if random { None } else { Some(build_agent(cfg, bs, graph)?) };
+        let mut agent = if brain { Some(build_agent(cfg, bs, graph)?) } else { None };
         if let (Some(a), Some(p)) = (&mut agent, gains) {
             set_gains(a, cfg, graph, p)?;
         }
         let mut env = make_env(cfg, &layouts, bs)?;
         for k in 0..rounds {
             let seed = cfg.run.seed + (k * bs) as u64;
-            all.extend(match &mut agent {
-                Some(a) => play_brain(a, &mut *env, seed, cfg.run.max_ticks, |_| {}),
-                None => play_random(&mut *env, seed, cfg.run.max_ticks),
+            all.extend(match (&mut agent, fixed) {
+                (Some(a), _) => play_brain(a, &mut *env, seed, cfg.run.max_ticks, |_| {}),
+                (None, Some(t)) => play_fixed(&mut *env, seed, cfg.run.max_ticks, t),
+                (None, None) => play_random(&mut *env, seed, cfg.run.max_ticks),
             });
         }
     }
     println!(
         "policy {}  {names}\n{}\n({:.1}s)",
-        if random { "random" } else { "brain" },
+        match (random, turn) {
+            (true, _) => "random".to_string(),
+            (_, Some(t)) => format!("always {t}"),
+            _ => "brain".to_string(),
+        },
         summarize(&all),
         t.elapsed().as_secs_f32()
     );

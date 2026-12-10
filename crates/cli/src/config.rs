@@ -8,6 +8,7 @@ use flyplay_body::BodyConfig;
 use flyplay_brain::{BrainConfig, ReadoutConfig};
 use flyplay_doom::DoomConfig;
 use flyplay_snake::{GameConfig, View, TRAIN_LAYOUTS};
+use flyplay_stk::StkConfig;
 use flyplay_train::es::EsConfig;
 use flyplay_vision::compound::EyeConfig;
 use flyplay_vision::VisionConfig;
@@ -24,6 +25,8 @@ pub struct Config {
     pub view: View,
     /// Play Doom (through ViZDoom) instead of Snake. `game` and `view` are then unused.
     pub doom: Option<DoomConfig>,
+    /// Race SuperTuxKart (through pystk2) instead of Snake. `game` and `view` are then unused.
+    pub stk: Option<StkConfig>,
     /// Drive a simulated fly body (FlyGym) instead of a game.
     pub body: Option<BodyConfig>,
     /// The body's compound eyes mapped onto FlyWire photoreceptors.

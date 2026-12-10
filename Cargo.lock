@@ -233,6 +233,7 @@ dependencies = [
  "flyplay-connectome",
  "flyplay-doom",
  "flyplay-snake",
+ "flyplay-stk",
  "flyplay-train",
  "flyplay-vision",
  "flyplay-wad",
@@ -269,6 +270,16 @@ version = "0.1.0"
 dependencies = [
  "rand",
  "rand_chacha",
+ "serde",
+]
+
+[[package]]
+name = "flyplay-stk"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "flyplay-brain",
+ "flyplay-train",
  "serde",
 ]
 

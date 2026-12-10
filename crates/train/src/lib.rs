@@ -193,6 +193,22 @@ pub fn play_random(env: &mut (impl Env + ?Sized), seed: u64, max_ticks: u32) -> 
     collect(env, &track)
 }
 
+/// Baseline: the same games played with one turn every tick (always left, straight or right).
+pub fn play_fixed(env: &mut (impl Env + ?Sized), seed: u64, max_ticks: u32, turn: Turn) -> Vec<EpisodeStats> {
+    let n = env.batch();
+    env.reset_all(seed);
+    let mut outcomes = Vec::with_capacity(n);
+    let mut track = vec![Track::default(); n];
+    let turns: Vec<Turn> = vec![turn; n];
+    for _ in 0..max_ticks {
+        if env.all_done() {
+            break;
+        }
+        step_and_track(env, &turns, &mut outcomes, &mut track);
+    }
+    collect(env, &track)
+}
+
 /// What happened in one game so far, beyond what the game itself records.
 #[derive(Clone, Copy, Debug, Default)]
 struct Track {

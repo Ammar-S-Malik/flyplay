@@ -1,0 +1,45 @@
+# SuperTuxKart solo races, real FlyWire connectome, plasticity off: milestones 2 and 3 of
+# docs/plan.md. Brain and readout as in configs/doom-turning.toml (gain 4, change-based
+# readout); milestone 3 sweeps the gain.
+# Needs the Python side: `uv sync` in python/, plus on Windows SuperTuxKart's DLL pack in
+# data/stk/dlls (see python/stk/game.py).
+
+[graph]
+path = "data/flywire.bin"
+lesion_types = []
+
+[brain]
+steps_per_tick = 10
+gain = 4.0
+normalize_input = true
+
+[vision]
+input_types = ["R7", "R8", "R1-6"]
+
+[readout]
+steering_types = ["DNa01", "DNa02"]
+# Turn on changes in the left-right difference over a 5-tick running baseline.
+threshold = 0.0003
+baseline_ticks = 5.0
+ipsilateral = true
+
+[stk]
+# Candidate split from the plan; fix it after the untrained rows, before Stage A.
+tracks = ["lighthouse", "zengarden", "hacienda"]
+held_out = ["cornfield_crossing", "snowmountain"]
+# Game seconds per decision.
+step = 0.1
+size = "128x96"
+side = 32
+# Steering for a plain left or right turn (full lock is 1).
+steer = 0.5
+# An episode ends after this many game seconds without new progress.
+stall = 5.0
+# Decisions of seeded random steering after the countdown.
+jitter = 5
+
+[run]
+batch = 16
+# 60 s of racing at 0.1 s per decision.
+max_ticks = 600
+seed = 0

@@ -1,5 +1,7 @@
 # Next round: plan and cost (2026-12-11)
 
+**Superseded the same day by [plan.md](../plan.md) version 2** (trained readout over the descending neurons, imitating the game's AI). The machine, setup check and cost per hour below still apply; the runs are now milestone 7's table.
+
 After the first SuperTuxKart Stage A round ([notes](2026-12-11-stk-stage-a.md)): the trained real fly didn't improve on fresh races, a random-graph control did, half throttle helped only the real fly, and removing every Kenyon cell changed nothing ([Stage B notes](2026-12-11-stage-b-design.md)). This round asks whether those hold with a fairer training setup and more runs.
 
 ## Machine

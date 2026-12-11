@@ -164,6 +164,7 @@ Don't start a step until the gate before it passes.
     - *Gate: `flyplay play --config configs/stk.toml --random` runs end to end; Snake's output is unchanged.* Passed 2026-12-10, with `--turn straight|left|right` for the fixed rows ([notes](notes/2026-12-10-stk-bridge.md)).
 3. **Untrained fly against controls.** Gain sweep on SuperTuxKart frames (1.5 to 4), then the real graph, 10 controls, mirror rows.
     - *Gate: the real graph beats random moves, and mirroring hurts it but not the controls.*
+    - Mostly passed 2026-12-10 ([notes](notes/2026-12-10-stk-baselines.md)): 128 m against 76 m for random moves, 2nd of 11 graphs (controls 61 m, p ≈ 0.04), 29% worse mirrored. But one degree-matched random graph scores higher and is also hurt by mirroring, so Stage A uses it as a control; and at gain 2 the real graph is only 5th of 11, so its untrained lead depends on the gain.
     - If the untrained signal is too weak: the engineered-input route from the Doom-level work (the road edge ahead drives LC10a/LC10d on its side), labelled as engineered in every result.
 4. **Stage A.** `flyplay evolve --config configs/stage-a-stk.toml`, real graph and 2 controls, same budget.
     - *Gate: the trained fly beats the untrained one on fresh episodes and on the held-out tracks.*

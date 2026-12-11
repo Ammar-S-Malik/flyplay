@@ -20,7 +20,7 @@ import struct
 
 import numpy as np
 
-from probe import HELD_OUT, load_features, r2, ridge_fit, ridge_predict, with_change
+from probe import HELD_OUT, with_change
 
 
 def load_drive_labels(folder: str) -> np.ndarray:
@@ -31,25 +31,33 @@ def load_drive_labels(folder: str) -> np.ndarray:
         return np.fromfile(f, dtype=np.float32).reshape(e, d, k)
 
 
-def gather(a):
-    """Lists of per-episode (features with change, targets[d, 3], keep mask) and the neuron ids."""
-    eps, neurons = [], None
+def feature_map(folder: str) -> np.ndarray:
+    with open(os.path.join(folder, "features.bin"), "rb") as f:
+        head = f.read(20)
+        assert head[:8] == b"FLYFEAT1", folder
+        e, d, n = struct.unpack("<III", head[8:])
+    return np.memmap(os.path.join(folder, "features.bin"), dtype=np.float32, mode="r", offset=20, shape=(e, d, n))
+
+
+def episodes(a):
+    """Yield (features with change [d, 2n] float64, targets [d, 3], keep mask), one episode at a
+    time, and set a.neurons. Memory stays at one episode, whatever the data's size."""
     for spec in a.rec:
-        rec, feat = spec.split(":", 1) if ":" in spec[2:] else spec.rsplit(":", 1)
+        rec, feat = spec.rsplit(":", 1)
         lab = np.load(os.path.join(rec, "labels.npz"))
-        x = with_change(load_features(feat))
-        neurons = neurons or read_neurons(feat)
-        y = np.stack([lab["steer"], lab["accel"], lab["brake"]], axis=2)
+        x = feature_map(feat)
+        a.neurons = a.neurons or read_neurons(feat)
+        held = set(a.held_out.split(",")) if a.held_out else HELD_OUT
         for e, track in enumerate(lab["track"]):
-            if track not in HELD_OUT:
-                eps.append((x[e], y[e], lab["stuck"][e] < 0.5))
+            if track not in held:
+                y = np.stack([lab["steer"][e], lab["accel"][e], lab["brake"][e]], axis=1)
+                yield with_change(np.asarray(x[e : e + 1], dtype=np.float64))[0], y, lab["stuck"][e] < 0.5
     for folder in a.drive:
-        x = with_change(load_features(folder))
+        x = feature_map(folder)
         lab = load_drive_labels(folder)
-        neurons = neurons or read_neurons(folder)
+        a.neurons = a.neurons or read_neurons(folder)
         for e in range(len(x)):
-            eps.append((x[e], lab[e, :, :3], lab[e, :, 4] > 0.5))
-    return eps, neurons
+            yield with_change(np.asarray(x[e : e + 1], dtype=np.float64))[0], lab[e, :, :3], lab[e, :, 4] > 0.5
 
 
 def read_neurons(folder: str):
@@ -60,50 +68,82 @@ def read_neurons(folder: str):
         return [int(r["index"]) for r in csv.DictReader(f)]
 
 
-def stack(eps):
-    x = np.concatenate([e[0][e[2]] for e in eps])
-    y = np.concatenate([e[1][e[2]] for e in eps])
-    return x, y
+class Stats:
+    """Sums for ridge regression on standardised features: n, sum x, sum xx', sum xy, sum y."""
+
+    def __init__(self):
+        self.n = 0
+
+    def add(self, x, y):
+        if self.n == 0:
+            f = x.shape[1]
+            self.sx, self.sxx = np.zeros(f), np.zeros((f, f))
+            self.sxy, self.sy = np.zeros((f, y.shape[1])), np.zeros(y.shape[1])
+        self.n += len(x)
+        self.sx += x.sum(0)
+        self.sxx += x.T @ x
+        self.sxy += x.T @ y
+        self.sy += y.sum(0)
+
+    def solve(self, lam):
+        """mean, scale (1/sd, 0 for constant features), weights [3, f], bias [3]; the same fit as
+        probe.ridge_fit: (Z'Z + lam n I) w = Z'(y - mean y), Z standardised."""
+        n = self.n
+        mu, my = self.sx / n, self.sy / n
+        cov = self.sxx / n - np.outer(mu, mu)
+        sd = np.sqrt(np.clip(np.diag(cov), 0, None))
+        ok = sd > 1e-6
+        scale = np.where(ok, 1.0 / np.where(ok, sd, 1.0), 0.0)
+        corr = cov * np.outer(scale, scale)
+        cxy = (self.sxy / n - np.outer(mu, my)) * scale[:, None]
+        a = corr + lam * np.eye(len(mu))
+        a[~ok, :] = 0.0
+        a[:, ~ok] = 0.0
+        a[~ok, ~ok] = 1.0
+        w = np.linalg.solve(a, cxy).T
+        return mu, scale, w, my
 
 
 def main() -> None:
     p = argparse.ArgumentParser()
-    p.add_argument("--rec", action="append", default=[])
+    p.add_argument("--rec", action="append", default=[], help="REC_FOLDER:FEAT_FOLDER")
     p.add_argument("--drive", action="append", default=[])
-    p.add_argument("--neurons-from", help="a features folder whose neurons.csv lists the population")
+    p.add_argument("--held-out", help="comma-separated tracks to leave out of --rec data (default: probe.HELD_OUT)")
     p.add_argument("--lambdas", default="0.0001,0.001,0.01,0.1,1")
     p.add_argument("--out", required=True)
     a = p.parse_args()
-    eps, neurons = gather(a)
-    if a.neurons_from:
-        neurons = read_neurons(a.neurons_from)
-    assert neurons, "no neurons.csv found: pass --neurons-from"
-    val = eps[4::5]
-    fit = [e for i, e in enumerate(eps) if i % 5 != 4]
-    xf, yf = stack(fit)
-    xv, yv = stack(val)
-    best = None
-    for lam in [float(v) for v in a.lambdas.split(",")]:
-        s = r2(yv[:, 0], ridge_predict(ridge_fit(xf, yf[:, 0], lam), xv))
-        if best is None or s > best[0]:
-            best = (s, lam)
-    _, lam = best
-    x, y = stack(eps)
-    mu, sd, _, _ = ridge_fit(x, y[:, 0], lam)
-    scale = np.where(np.isinf(sd), 0.0, 1.0 / sd)
-    ws, bs = [], []
-    for k in range(3):
-        _, _, w, b = ridge_fit(x, y[:, k], lam)
-        ws.append(w)
-        bs.append(b)
-    n = len(neurons)
-    assert x.shape[1] == 2 * n, (x.shape, n)
+    a.neurons = None
+    fit, val = Stats(), Stats()
+    count = 0
+    for i, (x, y, keep) in enumerate(episodes(a)):
+        (val if i % 5 == 4 else fit).add(x[keep], y[keep])
+        count += 1
+    lams = [float(v) for v in a.lambdas.split(",")]
+    models = [fit.solve(lam) for lam in lams]
+    sse, sst, ys = np.zeros(len(lams)), 0.0, []
+    for i, (x, y, keep) in enumerate(episodes(a)):
+        if i % 5 != 4:
+            continue
+        x, y = x[keep], y[keep, 0]
+        for k, (mu, scale, w, b) in enumerate(models):
+            sse[k] += (((x - mu) * scale @ w[0] + b[0] - y) ** 2).sum()
+        ys.append(y)
+    ys = np.concatenate(ys)
+    r2s = 1.0 - sse / ((ys - ys.mean()) ** 2).sum()
+    best = int(np.argmax(r2s))
+    lam = lams[best]
+    total = Stats()
+    total.n = fit.n + val.n
+    total.sx, total.sxx, total.sxy, total.sy = fit.sx + val.sx, fit.sxx + val.sxx, fit.sxy + val.sxy, fit.sy + val.sy
+    mu, scale, w, b = total.solve(lam)
+    n = len(a.neurons)
+    assert len(mu) == 2 * n, (len(mu), n)
     with open(a.out, "wb") as f:
         f.write(b"FLYRD001" + struct.pack("<II", n, 3))
-        f.write(np.asarray(neurons, dtype=np.uint32).tobytes())
-        for arr in [mu, scale, np.stack(ws), np.asarray(bs)]:
+        f.write(np.asarray(a.neurons, dtype=np.uint32).tobytes())
+        for arr in [mu, scale, w, b]:
             f.write(np.asarray(arr, dtype=np.float32).tobytes())
-    print(f"readout: {len(eps)} episodes, {len(x)} decisions, lambda {lam:g}, validation steer R2 {best[0]:.3f} -> {a.out}")
+    print(f"readout: {count} episodes, {total.n} decisions, lambda {lam:g}, validation steer R2 {r2s[best]:.3f} -> {a.out}")
 
 
 if __name__ == "__main__":

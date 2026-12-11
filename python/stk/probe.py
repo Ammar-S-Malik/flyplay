@@ -73,11 +73,13 @@ def main() -> None:
     p.add_argument("--feat", action="append", default=[], help="name=folder from flyplay features")
     p.add_argument("--pixels", action="store_true")
     p.add_argument("--lambdas", default="0.001,0.01,0.1,1,10")
+    p.add_argument("--held-out", help="comma-separated held-out tracks (default: HELD_OUT)")
     a = p.parse_args()
     lab = np.load(os.path.join(a.rec, "labels.npz"))
     tracks = lab["track"]
     e = len(tracks)
-    held = np.array([t in HELD_OUT for t in tracks])
+    held_set = set(a.held_out.split(",")) if a.held_out else HELD_OUT
+    held = np.array([t in held_set for t in tracks])
     train_idx = np.where(~held)[0]
     # Every fourth training-track episode is held out for scoring, the next for choosing the penalty.
     test_ep = train_idx[3::4]

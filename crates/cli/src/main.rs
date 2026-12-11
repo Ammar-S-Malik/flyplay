@@ -145,6 +145,9 @@ enum Cmd {
         mix: f32,
         #[arg(long)]
         held_out: bool,
+        /// Show the brain a black screen: a control for whether driving uses vision.
+        #[arg(long)]
+        blind: bool,
         #[arg(long)]
         gain: Option<f32>,
         #[arg(long)]
@@ -425,12 +428,12 @@ fn main() -> Result<()> {
             }
             features::features(&cfg, graph.as_deref(), &frames, &population, &out)?
         }
-        Cmd::Drive { config, graph, readout, seed, episodes, decisions, mix, held_out, gain, out } => {
+        Cmd::Drive { config, graph, readout, seed, episodes, decisions, mix, held_out, blind, gain, out } => {
             let mut cfg = config::load(&config)?;
             if let Some(g) = gain {
                 cfg.brain.gain = g;
             }
-            drive::drive(&cfg, graph.as_deref(), &readout, seed, episodes, decisions, mix, held_out, &out)?
+            drive::drive(&cfg, graph.as_deref(), &readout, seed, episodes, decisions, mix, held_out, blind, &out)?
         }
         Cmd::Diagnose { config, graph, ticks } => diagnose::diagnose(&config::load(&config)?, graph.as_deref(), ticks)?,
         Cmd::Decode { config, graph, frames, gain, images, ticks, seed } => {

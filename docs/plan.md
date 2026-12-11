@@ -111,10 +111,10 @@ Don't start a step until the gate before it passes. Milestones 1–4 were versio
     - `flyplay record`: run the frozen brain on recorded frames and save the 1,305 descending-neuron rates and their changes.
     - Probe: ridge from descending neurons to the AI's steering on held-out frames, against ridge from pixels and from 2 control graphs, for input routes (a), (b) and (c), at gains 1.5, 2 and 4.
     - *Gate: the AI completes laps on all five tracks; on held-out frames the real brain's probe predicts steering clearly above zero (R² ≥ 0.3, a target set before the run). The input route and gain with the best real-brain probe are fixed for everything after; if no route reaches the target, stop and report before training.*
-6. **Behaviour cloning and DAgger, real graph** (this PC).
-    - Round 0 on AI runs, then up to 6 DAgger rounds; pick the round by in-game progress on validation seeds.
+6. **Behaviour cloning and DAgger, real graph.** Done 2026-12-11, gate half passed: 440 m per race on fresh races (above 197 m), but no laps ([notes](notes/2026-12-11-stk-m6-m7-dagger.md)). DAgger needed 14 rounds, not 6.
+    - Round 0 on expert runs, then up to 14 DAgger rounds; pick the round by in-game progress on validation seeds.
     - *Gate: beats round 1's best on fresh races (197 m), and completes at least one lap in a fifth of episodes on at least one training track.*
-7. **The table** (rented 64-core machine; [setup](../scripts/setup-linux.sh), [cost](notes/2026-12-11-next-round.md)).
+7. **The table** (rented 64-core machine; [setup](../scripts/setup-linux.sh), [cost](notes/2026-12-11-next-round.md)). A reduced version ran on this PC on 2026-12-11 (real graph, random-1, shuffle-1, one seed each): random-1 drove furthest (516 against 440 m), every graph collapsed on the held-out tracks (61–96 m), and blind and mirrored rows fell to 17–66 m ([notes](notes/2026-12-11-stk-m6-m7-dagger.md)). **Before the full table: train on more tracks** (about 15 of SuperTuxKart's 20, holding out 4–5), since three tracks don't carry over.
     - The same pipeline, 3 seeds each, on the real graph, pixels, and 12 control graphs; fresh and held-out tracks; blind, shuffled-frame, blind-replay and mirror rows.
     - *Gate: the full table with intervals. Claims 1, 2 and 4 are decided here, either way.*
 8. **Speed and braking.** From the trained readout: brake and accelerator against the sharpness of the curve ahead (from the centre line, analysis only); stop-neuron lesions; against always-accelerate.

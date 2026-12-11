@@ -79,6 +79,7 @@ pub fn drive(
     decisions: usize,
     mix: f32,
     held_out: bool,
+    blind: bool,
     out: &Path,
 ) -> Result<()> {
     let ro = LinearReadout::load(readout)?;
@@ -116,7 +117,7 @@ pub fn drive(
                 break;
             }
             for b in 0..bs {
-                if env.done(b) {
+                if env.done(b) || blind {
                     img.fill(0.0);
                 } else {
                     env.render(b, &mut img);

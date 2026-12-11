@@ -161,10 +161,15 @@ def main() -> None:
     if a.smooth:
         import subprocess
 
-        cmd = [imageio_ffmpeg.get_ffmpeg_exe(), "-loglevel", "error", "-y", "-i", raw_out,
+        # Two threads: minterpolate at 1080p has crashed (access violation) with ffmpeg's default.
+        cmd = [imageio_ffmpeg.get_ffmpeg_exe(), "-loglevel", "error", "-y", "-threads", "2", "-i", raw_out,
                "-vf", f"minterpolate=fps={a.smooth}:mi_mode=mci:mc_mode=aobmc:vsbmc=1",
-               "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18", a.out]
-        subprocess.run(cmd, check=True)
+               "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18", "-threads", "2", a.out]
+        if subprocess.run(cmd).returncode != 0:
+            # Motion-compensated interpolation crashes ffmpeg on some tracks (hacienda); blend instead.
+            print("minterpolate failed; blending frames instead", file=sys.stderr)
+            cmd[cmd.index("-vf") + 1] = f"minterpolate=fps={a.smooth}:mi_mode=blend"
+            subprocess.run(cmd, check=True)
         os.remove(raw_out)
         fps = a.smooth
     print(f"wrote {a.out}: {len(decisions)} decisions ({n_fly} by the fly), {fps} fps, worst drift {worst:.3f} m")

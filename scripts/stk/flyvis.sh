@@ -3,6 +3,7 @@
 #   record: the expert at 50 fps (record.py --sub 5), with the 64 x 48 colour column view as well
 #   eye:    flyvis features (python/stk/flyvis_eye.py, its own environment, GPU), one and two eyes
 #   probe:  pixels, flyvis and the FlyWire column view, all on this one recording
+#   bridge: flyvis driving FlyWire's T/Tm neurons, then the probe on FlyWire's descending neurons
 # Run through scripts/gentle.sh.
 cd "$(dirname "$0")/../.."
 set -e
@@ -30,6 +31,18 @@ for stage in ${@:-record eye probe}; do
     for g in flywire random-1; do
       [ -f $R/feat/$g/features.bin ] || $F features --config $C --graph data/$g.bin --frames $R/rec/frames.bin --out $R/feat/$g 2>&1 | grep -E "taps|neurons x"
     done
+  fi
+  if [ $stage = bridge ]; then
+    # flyvis cells drive FlyWire's T and Tm neurons (python/stk/fv_bridge.py, configs/stk-fvbridge.toml);
+    # the probe then reads the expert's steering from FlyWire's descending neurons.
+    [ -f $R/bridge-rec/frames.bin ] || data/flyvis-env/Scripts/python.exe -I python/stk/fv_bridge.py frames --rec $R/rec --out $R/bridge-rec
+    for g in flywire random-1; do
+      [ -f $R/feat/bridge-$g/features.bin ] || ./target/fv/release/flyplay features --config configs/stk-fvbridge.toml --graph data/$g.bin --frames $R/bridge-rec/frames.bin --out $R/feat/bridge-$g 2>&1 | grep -E "taps|neurons x"
+    done
+    (cd python
+     for g in flywire random-1; do
+       uv run python stk/probe.py --rec ../$R/rec --held-out $HELDC --lambdas 0.0001,0.001,0.01,0.1,1,10 --feat bridge-$g=../$R/feat/bridge-$g
+     done)
   fi
   if [ $stage = probe ]; then
     # One feature set at a time keeps memory down (the two-eye set alone is 1.3 GB).

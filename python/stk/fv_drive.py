@@ -86,6 +86,24 @@ class LiveEye:
         return torch.stack(list(self.recent)).mean(0).cpu().numpy()
 
 
+class PixelEye:
+    """The control eye: the grey frame itself, pooled 2 x 2 (32 x 24), averaged over the decision's sub-steps."""
+
+    def __init__(self, sub: int):
+        self.recent = collections.deque(maxlen=sub)
+
+    def reset(self, grey: np.ndarray) -> None:
+        self.recent.clear()
+
+    def step(self, grey: np.ndarray) -> None:
+        g = grey.astype(np.float32) / 255.0
+        h, w = g.shape
+        self.recent.append(g.reshape(h // 2, 2, w // 2, 2).mean((1, 3)).reshape(-1))
+
+    def features(self) -> np.ndarray:
+        return np.stack(list(self.recent)).mean(0)
+
+
 class Readout:
     def __init__(self, path: str):
         r = np.load(path)
@@ -112,6 +130,8 @@ def main() -> None:
     p.add_argument("--size", default="128x96")
     p.add_argument("--fast-view", default="grey64x48")
     p.add_argument("--model", default="flow/0000/000")
+    p.add_argument("--eye", choices=["flyvis", "pixels"], default="flyvis",
+                   help="pixels: the control, a readout on the grey frame itself")
     p.add_argument("--grid", type=int, default=7)
     p.add_argument("--cols", default="all", choices=["all", "motion"])
     p.add_argument("--noise", type=float, default=0.0, help="steering noise sd on the applied action")
@@ -123,7 +143,7 @@ def main() -> None:
     p.add_argument("--out", required=True)
     a = p.parse_args()
     os.makedirs(a.out, exist_ok=True)
-    if torch.cuda.is_available():
+    if a.eye == "flyvis" and torch.cuda.is_available():
         torch.cuda.set_per_process_memory_fraction(a.gpu_share)
     else:
         torch.set_num_threads(1)
@@ -133,7 +153,7 @@ def main() -> None:
     pystk2.set_log_level(pystk2.LogLevel.error)
     w, h = (int(v) for v in a.size.lower().split("x"))
     pystk2.init(game.graphics(pystk2, w, h))
-    eye = LiveEye(a.model, a.grid, a.step / a.sub, a.sub, a.cols)
+    eye = LiveEye(a.model, a.grid, a.step / a.sub, a.sub, a.cols) if a.eye == "flyvis" else PixelEye(a.sub)
     pol = Readout(a.readout) if a.policy == "readout" else None
     world = pystk2.WorldState()
 
@@ -163,12 +183,18 @@ def main() -> None:
 
         eye.reset(grey())
         n = a.decisions
-        feats = np.zeros((n, 0 if a.no_features else 2 * len(eye.cols)), dtype=np.float16)
+        if a.eye == "flyvis":
+            dim = 2 * len(eye.cols)
+        else:
+            fw, fh = (int(v) for v in a.fast_view.removeprefix("grey").split("x"))
+            dim = (fw // 2) * (fh // 2)
+        feats = np.zeros((n, 0 if a.no_features else dim), dtype=np.float16)
         cols = {k: np.zeros(n, dtype=np.float32) for k in
                 ["steer", "accel", "brake", "applied", "applied_brake", "speed", "progress", "stuck"]}
         length, offset, last = float(track.length), 0.0, None
         prev = None
         rescues = 0
+        last_rescue = -10**9
         rec = {"track": name, "seed": seed, "step": a.step, "sub": a.sub, "size": a.size, "length": length,
                "policy": a.policy, "readout": a.readout, "blind": a.blind, "fast_view": a.fast_view,
                "decisions": []} if a.record else None
@@ -195,10 +221,16 @@ def main() -> None:
                 feats[t] = x
             cols["steer"][t], cols["accel"][t], cols["brake"][t] = steer, accel, brake
             cols["speed"][t], cols["progress"][t] = float(kart.speed), raw + offset
-            stalled = t >= 30 and cols["progress"][t] - cols["progress"][t - 30] < 3.0
+            # Stalled: under 3 m of progress over the last 3 s, not counting the 3 s after a rescue (the
+            # rescue moves the kart and its animation holds it still, so those seconds mean nothing).
+            since = max(t - 30, last_rescue + 30, 0)
+            stalled = t - since >= 30 and cols["progress"][t] - cols["progress"][since] < 3.0
             cols["stuck"][t] = float(stalled)
-            if stalled and cols["stuck"][max(0, t - 30):t].sum() == 0:
+            # Rescue when stalled, and again every 3 s while still stalled (a kart pinned against a
+            # wall stays stalled; before 2026-12-11 it was rescued only once).
+            if stalled and t - last_rescue >= 30:
                 rescues += 1
+                last_rescue = t
                 act = pystk2.Action(rescue=True)
                 cols["applied"][t] = 0.0
             else:

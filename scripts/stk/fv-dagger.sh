@@ -3,6 +3,7 @@
 #   TRACKS   training tracks (default lighthouse,zengarden,hacienda)
 #   ROUNDS   DAgger rounds after round 0 (default 10); PER episodes per track per round (default 8)
 #   OUT      results folder (default results/stk-fv/laps)
+#   EYE      flyvis (default) or pixels (the control); NOREC=1 fits round 0 on EXTRA alone
 #   EXTRA    more fv_fit.py data, e.g. "--drive DIR --drive DIR"; SEED0 base seed for rounds (default 700000)
 # Round 0 fits on the 50 fps expert recording (scripts/stk/flyvis.sh). Each later round drives the
 # last readout on fresh seeds, labels every visited state with the expert, and refits on everything.
@@ -20,7 +21,10 @@ O=${OUT:-results/stk-fv/laps}
 mkdir -p $O
 EXTRA=${EXTRA:-}
 SEED0=${SEED0:-700000}
-FIT="$PY python/stk/fv_fit.py --rec results/stk-fv/rec --rec-feat results/stk-fv/feat/fv2/all --tracks $TRACKS $EXTRA"
+EYE=${EYE:-flyvis}
+REC="--rec results/stk-fv/rec --rec-feat results/stk-fv/feat/fv2/all --tracks $TRACKS"
+[ -n "$NOREC" ] && REC=""
+FIT="$PY python/stk/fv_fit.py $REC $EXTRA"
 
 # Episodes for one batch, split into PAR lines of track:seed lists.
 plan() {  # plan BASE_SEED PER_TRACK
@@ -32,7 +36,7 @@ plan() {  # plan BASE_SEED PER_TRACK
 drive() {  # drive READOUT OUTDIR BASE_SEED PER_TRACK [extra args]
   local r=$1 d=$2 b=$3 n=$4; shift 4
   rm -rf $d; mkdir -p $d
-  plan $b $n | xargs -P $PAR -I{} sh -c "$PY python/stk/fv_drive.py --episodes {} --readout $r --out $d $* >> $d/log.txt 2>&1 || echo 'a driver failed' >> $d/log.txt"
+  plan $b $n | xargs -P $PAR -I{} sh -c "$PY python/stk/fv_drive.py --eye $EYE --episodes {} --readout $r --out $d $* >> $d/log.txt 2>&1 || echo 'a driver failed' >> $d/log.txt"
   awk -F, '{ m += $3; l += $4; n++ } END { printf "%d races, %.1f m mean, %d laps\n", n, m / n, l }' $d/episodes.csv
 }
 

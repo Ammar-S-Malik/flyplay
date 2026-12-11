@@ -111,13 +111,18 @@ def cmd_frames(a) -> None:
     def episode(e):
         m = frames[e].reshape(n_dec * sub, *frames.shape[3:]).astype(np.float32) / 255.0
         half = m.shape[2] // 2
-        movie = torch.tensor(np.stack([m[:, :, :half][:, :, ::-1].copy(), m[:, :, half:]]), device=flyvis.device)
-        with torch.no_grad():
-            stim = eye(movie)
-            state = net.fade_in_state(1.0, dt, stim[:, 0])
-            resp = net.simulate(stim, dt, initial_state=state)[:, :, sel]  # (2, T, cells)
-            per = resp[:, idx_t].mean(dim=2)  # (2, decisions, cells)
-        return per.permute(1, 0, 2).reshape(n_dec, -1).cpu().numpy()  # (decisions, 2 * cells)
+        out = []
+        # One eye at a time, and the eye rendering in chunks of frames: a whole episode at once doesn't
+        # fit in the GPU share.
+        for half_img in (m[:, :, :half][:, :, ::-1].copy(), m[:, :, half:]):
+            with torch.no_grad():
+                stim = torch.cat([eye(torch.tensor(half_img[None, c:c + 250], device=flyvis.device))
+                                  for c in range(0, len(half_img), 250)], dim=1)  # (1, T, 1, 721)
+                state = net.fade_in_state(1.0, dt, stim[:, 0])
+                resp = net.simulate(stim, dt, initial_state=state)[0][:, sel]  # (T, cells)
+                out.append(resp[idx_t].mean(dim=1).cpu().numpy())  # (decisions, cells)
+                del stim, resp
+        return np.concatenate(out, axis=1)  # (decisions, 2 * cells)
 
     # Per-type scale from a sample of episodes: 1st to 99th percentile maps to 0-255.
     sample = np.concatenate([episode(e) for e in range(0, n_ep, max(1, n_ep // a.sample))])

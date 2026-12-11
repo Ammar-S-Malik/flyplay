@@ -60,6 +60,64 @@ Readout 9 scored on 36 fresh 90 s races:
 The best earlier result was 440 m with no laps. Blinded, the same readout drives 96 m, so it steers by what
 the eye reports.
 
+### Does the optic lobe matter? The raw-pixel control
+
+The same DAgger (`scripts/stk/fv-pixels.sh`), but the readout sees the grey 64 × 48 frame itself, pooled to
+32 × 24 and averaged over the decision's five frames, instead of flyvis's cells. Round 0 fits on expert drives
+with steering noise on the same three tracks (16 per track, 30 s each, the same amount as the flyvis run's
+expert data).
+
+| Rollouts per round (24 races, 60 s) | flyvis | pixels |
+|---|---|---|
+| Readout 0 | 409 m, 0 laps | 130 m, 0 laps |
+| Readout 3 | 887 m, 15 laps | 268 m, 0 laps |
+| Readout 9 | 1,020 m, 18 laps | 437 m, 0 laps |
+
+| Scored, 36 fresh 90 s races | flyvis (readout 9) | pixels (readout 9) |
+|---|---|---|
+| Mean distance | 1,483 m | 589 m |
+| Laps | 33 | 3 |
+| Races with a lap and no rescue | 14 | 0 |
+| Rescues | 60 | 187 |
+| Blind | 96 m | 199 m |
+
+With the same readout, data and training, the fly's optic lobe drives about 2.5 times as far as the pixels it
+looks at. The pixel readout was still improving at round 10, so the gap may narrow with more rounds; it hadn't
+got close in the rounds that took flyvis to laps.
+
+A second flyvis run (`results/stk-fv/laps2`: 6 more rounds with the expert's full laps and every earlier round
+added) scored about the same, 1,526 m and 31 laps, with hacienda nearly solved (a lap and no rescue in 11 of 12
+races) and zengarden still needing rescues.
+
+### Held-out tracks
+
+The second run's best readout on four tracks it never trained on (4 races each, 90 s): cornfield_crossing
+691 m (best 922 m, no lap), snowmountain 370 m, fortmagma 36 m, sandtrack 1 m. Three training tracks aren't
+enough for a rule that carries over; on the two that look most like the training tracks it drives a good part of
+a lap.
+
+## Through FlyWire: the bridge, offline
+
+`fv_bridge.py` runs the same 50 fps recording through flyvis and drives FlyWire's optic lobe output types (T1,
+T2, T2a, T3, T4a–d, T5a–d, Tm1–4, Tm9, Tm20; 26,708 FlyWire cells from 14,578 flyvis cells) with the flyvis cell
+of the same type nearest the same place in the eye (each type scaled from its 1st to 99th percentile). The rest of
+the FlyWire brain runs as before (`configs/stk-fvbridge.toml`) and the probe reads the expert's steering from the
+1,305 descending neurons.
+
+| Features (same recording) | R² fresh races | R² held-out | r held-out | Brake AUC |
+|---|---|---|---|---|
+| flyvis cells directly | 0.373 | −0.44 | 0.22 | 0.88 |
+| FlyWire DNs, flyvis bridge, real graph | 0.282 | −0.82 | 0.14 | 0.86 |
+| FlyWire DNs, flyvis bridge, random-wired | 0.293 | −0.63 | 0.10 | 0.86 |
+| FlyWire DNs, our optic lobe (column view), real graph | 0.235 | −2.59 | −0.03 | 0.85 |
+| Pixels | 0.263 | −0.39 | 0.06 | 0.85 |
+
+A working optic lobe in front helps the FlyWire descending neurons (0.235 → 0.282, and on held-out tracks the
+readout now steers the right way). But a randomly rewired central brain carries the signal just as well, and both
+lose about a quarter of what flyvis itself holds, landing near the pixel level, which drove 589 m with no clean
+laps. So the live bridge wasn't built: on this evidence it would drive about as well as pixels, and its result
+wouldn't depend on FlyWire's wiring.
+
 ## Film
 
 `fv_drive.py --record` saves every decision's action, position and eye frame; `fv_replay.py` replays it at 1080p
@@ -70,8 +128,20 @@ every decision. A 60 s lighthouse drive (1,121 m, one lap, no rescue) replayed w
 ## What this does and doesn't show
 
 - It shows a trained fly optic lobe plus a linear readout can drive laps on its training tracks.
-- It doesn't yet involve FlyWire: the readout sits directly on flyvis cells. The bridge (`fv_bridge.py`, a Rust
-  retina taps file that drives FlyWire's T1–T5 and Tm neurons from the matching flyvis cells) is built but not
-  yet tested.
-- Not yet run: the same DAgger on raw pixels (does the optic lobe matter for driving, not just for the probe),
-  held-out tracks, and more flyvis models (only one of the 50 was used).
+- It doesn't involve FlyWire: the readout sits directly on flyvis cells. Routed through FlyWire's central brain,
+  the signal weakens to about the pixel level and doesn't depend on the real wiring (above).
+- Not yet run: training on more tracks for held-out driving, and more flyvis models (only one of the 50 was used).
+
+## Rescue-rule bugs and the third run (status when archived)
+
+Earlier scores used a stall rule that rescued a stalled kart only once, so a kart pinned against a wall (zengarden
+at about 244 m, where even the expert got stuck) stayed stuck. Two attempted fixes had bugs of their own: one
+rescued again during the rescue animation (the kart chained rescues and went backwards), and one read past the
+start of the progress array and rescued every race at its first decision. The final rule in `fv_drive.py`
+rescues after 3 s with under 3 m of progress, ignores the 3 s after a rescue, and never fires in the first 3 s.
+
+A third DAgger run (`results/stk-fv/laps3`, every earlier round plus expert laps, 6 rounds) ran with the
+start-of-race bug: 1,556 m per 90 s race and at least one lap in all 36 races (zengarden 1,037 m, 12 laps),
+but with one spurious rescue per race. A rescore of all readouts under the final rule
+(`scripts/stk/fv-rescore.sh`) was stopped before it finished, so the tables above use the older rules. Spot
+checks under the final rule: lighthouse 1,671 m with 1 rescue, hacienda 2,050 m with none.

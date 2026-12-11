@@ -168,6 +168,7 @@ Don't start a step until the gate before it passes.
     - If the untrained signal is too weak: the engineered-input route from the Doom-level work (the road edge ahead drives LC10a/LC10d on its side), labelled as engineered in every result.
 4. **Stage A.** `flyplay evolve --config configs/stage-a-stk.toml`, real graph and 2 controls, same budget.
     - *Gate: the trained fly beats the untrained one on fresh episodes and on the held-out tracks.*
+    - Not passed, first round 2026-12-11 ([notes](notes/2026-12-11-stk-stage-a.md)): on fresh races the trained real fly didn't improve (129 → 124 m) while the random-graph control did (127 → 197 m); on held-out tracks the real fly improved (75 → 112 m) and the control fell (105 → 84 m), but random turns beat both (141 m). Next round: more races per generation, final generation evaluated, gain 2 and 4 starts, 3 runs per graph.
 5. **Brake.** Add the brake readout to the Stage A fly and evolve again from its gains, real graph and 2 controls, same budget. Test where braking pays: tight tracks, or a faster kart. First check that the hand-coded corner rule beats always-accelerate there; if it doesn't, braking can't help on that track, so pick another.
     - *Gate: the braking fly beats always-accelerate and random brake on fresh episodes, brakes more before sharp curves than on straights, and loses that when its stop neurons are removed.*
 6. **Stage B.** Dopamine learning; frozen vs learning; mushroom body removed.

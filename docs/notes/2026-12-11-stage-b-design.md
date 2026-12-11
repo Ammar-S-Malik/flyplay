@@ -67,3 +67,21 @@ Batch 8 (8 SuperTuxKart workers), 6 brain threads, below-normal priority: the PC
 - **Tonic dopamine was teaching.** With the raw dopamine level, synapses weakened about 8% per 6-second episode whatever happened, heading for all silenced within a dozen episodes. Learning now follows dopamine above its running average over 50 decisions (`baseline_ticks`); depression then levels off near 7%.
 - **Kenyon cells are saturated.** With the Stage A gains, 97% of Kenyon cells are above 10% of the maximum rate (mean rate 0.92). In the fly about 5–10% fire at once. Raising every Kenyon cell type's threshold (`kc_threshold`, engineered) gives: 0.9 → 47% active, 1.5 → 24%, 2.5 → 1.7%, 4 → none. About 2.0 should give fly-like sparseness.
 - **Warning: the mushroom body may not steer.** Across those settings, including none active, the 6-second scores were the same (49–53 m). Next check, on full-length fresh races: the trained fly with all MBONs removed against the intact fly. If they drive alike, Kenyon cell → MBON learning cannot change behaviour through this readout, and Stage B as designed has nothing to act on.
+
+## Does the mushroom body steer? (2026-12-11, 64 fresh races each, seeds 600,000 up)
+
+The Stage A fly (real graph, `best.tsv`), at gain 4, batch 8:
+
+| Brain | Metres | lighthouse | zengarden | hacienda |
+| --- | --- | --- | --- | --- |
+| Intact | 153.0 ± 27.2 | 69.9 | 167.6 | 225.3 |
+| All 96 MBONs removed | 121.7 ± 23.2 | 72.1 | 140.1 | 155.1 |
+| All 5,177 Kenyon cells removed | 150.5 ± 33.4 | 68.0 | 211.1 | 176.2 |
+
+- **Removing every Kenyon cell changes nothing** (153 → 150 m). Whatever the Kenyon cells carry does not reach the steering neurons in this model.
+- **Removing the MBONs may cost about 20%** (153 → 122 m), but the intervals overlap, so this is weak evidence at most.
+- **So Stage B as designed cannot work.** Learning on Kenyon cell → MBON synapses changes MBON activity only through Kenyon cell input, and that input has no measurable effect on driving. Learning there would be invisible in the score, whatever the rule.
+- This is not a tuning problem; it is where the learning sits. Options, for the user to choose:
+  1. **Learn where vision meets steering:** put the same dopamine-gated rule on synapses that do affect steering (for example onto the descending neurons or the central complex). Less faithful to fly biology, since dopamine-gated learning is best known in the mushroom body.
+  2. **Find a path from the mushroom body to steering first:** check which MBON → descending neuron routes exist in the connectome and whether stronger gains on them make the Kenyon cells matter, then rerun this check.
+  3. **Drop Stage B for SuperTuxKart** and report the negative result: in this model, the fly's learning centre is not connected strongly enough to its steering to learn a driving task.

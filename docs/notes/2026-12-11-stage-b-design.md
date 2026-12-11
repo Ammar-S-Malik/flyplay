@@ -85,3 +85,10 @@ The Stage A fly (real graph, `best.tsv`), at gain 4, batch 8:
   1. **Learn where vision meets steering:** put the same dopamine-gated rule on synapses that do affect steering (for example onto the descending neurons or the central complex). Less faithful to fly biology, since dopamine-gated learning is best known in the mushroom body.
   2. **Find a path from the mushroom body to steering first:** check which MBON → descending neuron routes exist in the connectome and whether stronger gains on them make the Kenyon cells matter, then rerun this check.
   3. **Drop Stage B for SuperTuxKart** and report the negative result: in this model, the fly's learning centre is not connected strongly enough to its steering to learn a driving task.
+
+## Is there a path from the mushroom body to steering? (`flyplay upstream`)
+
+- **No MBON connects directly to DNa01 or DNa02.** Their strongest inputs are lateral accessory lobe (LAL), vest (VES) and posterior slope (PS) types, plus PFL3 from the central complex (24 connections onto DNa02).
+- **One step up, the MBON share is about 1%.** Among the top 25 inputs to each steering neuron, MBONs reach LAL018 (MBON27 +128, MBON32 −13, MBON31 −5, of 13,196 total input weight), LAL040 (MBON35 +156, of 13,056), LAL124 (MBON35 +34, of 3,577), LAL028 (MBON33 +19, of 4,751) and a few single connections. Nothing reaches PFL3, VES051, LAL126, LAL054 or LAL046.
+- **So the route exists but is thin:** MBON27 and MBON35 → LAL018 and LAL040 → DNa01 and DNa02. That fits the Kenyon cell lesion changing nothing.
+- **What option 1 would take:** raising the gains of MBON27, MBON35, LAL018 and LAL040, by hand or by letting Stage A evolve them with a reward for the Kenyon cells mattering. Both are engineered settings that the write-up would have to name. Option 2 (learning on the LAL → DNa synapses, for example) needs no boost but is less like the fly.

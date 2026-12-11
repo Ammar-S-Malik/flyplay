@@ -4,7 +4,9 @@ mod body;
 mod config;
 mod decoding;
 mod diagnose;
+mod drive;
 mod evolve;
+mod features;
 mod learn;
 mod play;
 mod watch;
@@ -103,6 +105,50 @@ enum Cmd {
         ticks: u32,
         #[arg(long, default_value_t = 0)]
         seed: u64,
+    },
+    /// Run the frozen brain over recorded driving (python/stk/record.py) and save one population's
+    /// rates at every decision, for fitting a readout offline.
+    Features {
+        #[arg(long, default_value = "configs/stk.toml")]
+        config: PathBuf,
+        #[arg(long)]
+        graph: Option<PathBuf>,
+        /// frames.bin from python/stk/record.py
+        #[arg(long)]
+        frames: PathBuf,
+        /// Super class of the neurons to save.
+        #[arg(long, default_value = "descending")]
+        population: String,
+        /// Override the brain's gain.
+        #[arg(long)]
+        gain: Option<f32>,
+        #[arg(long)]
+        out: PathBuf,
+    },
+    /// Drive SuperTuxKart with a trained linear readout (python/stk/fit_readout.py), saving
+    /// features and the expert's labels for DAgger.
+    Drive {
+        #[arg(long, default_value = "configs/stk.toml")]
+        config: PathBuf,
+        #[arg(long)]
+        graph: Option<PathBuf>,
+        #[arg(long)]
+        readout: PathBuf,
+        #[arg(long, default_value_t = 4_000_000)]
+        seed: u64,
+        #[arg(long, default_value_t = 16)]
+        episodes: usize,
+        #[arg(long, default_value_t = 300)]
+        decisions: usize,
+        /// Share of decisions the expert takes over.
+        #[arg(long, default_value_t = 0.0)]
+        mix: f32,
+        #[arg(long)]
+        held_out: bool,
+        #[arg(long)]
+        gain: Option<f32>,
+        #[arg(long)]
+        out: PathBuf,
     },
     /// Trace the signal from the eyes to the steering neurons under fixed images.
     Diagnose {
@@ -372,6 +418,20 @@ fn main() -> Result<()> {
         }
         Cmd::Stats { graph, batch, steps } => stats(&graph, &batch, steps)?,
         Cmd::Probe { config, graph, ticks } => play::probe(&config::load(&config)?, graph.as_deref(), ticks)?,
+        Cmd::Features { config, graph, frames, population, gain, out } => {
+            let mut cfg = config::load(&config)?;
+            if let Some(g) = gain {
+                cfg.brain.gain = g;
+            }
+            features::features(&cfg, graph.as_deref(), &frames, &population, &out)?
+        }
+        Cmd::Drive { config, graph, readout, seed, episodes, decisions, mix, held_out, gain, out } => {
+            let mut cfg = config::load(&config)?;
+            if let Some(g) = gain {
+                cfg.brain.gain = g;
+            }
+            drive::drive(&cfg, graph.as_deref(), &readout, seed, episodes, decisions, mix, held_out, &out)?
+        }
         Cmd::Diagnose { config, graph, ticks } => diagnose::diagnose(&config::load(&config)?, graph.as_deref(), ticks)?,
         Cmd::Decode { config, graph, frames, gain, images, ticks, seed } => {
             decoding::decode(&config::load(&config)?, graph.as_deref(), frames.as_deref(), &gain, images, ticks, seed)?

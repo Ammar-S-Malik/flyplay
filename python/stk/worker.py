@@ -8,10 +8,16 @@ Start-up: the worker writes b"FLYSTK01" once the engine is ready.
 Commands (little-endian):
     b"R" u64 seed     new episode: a solo race on tracks[seed % len(tracks)]; reply: 1 record
     b"S" f32 steer    one decision, full acceleration, steer -1 (left) to 1 (right); reply: 1 record
+    b"A" f32 steer, f32 acceleration, u8 brake
+                      one decision with all three controls; reply: 1 record
     b"Q"              quit
 
 Record: f32 reward (metres of new progress), u8 flags (1 new progress, 2 off road,
 4 episode over), then side*side grey bytes (row-major; zeros once the episode is over).
+With `--expert`, each record then carries the scripted expert's action for the state the image
+shows (expert.py: f32 steer, f32 acceleration, u8 brake) and f32 speed: training labels for
+imitation, never input to the fly. With `--mix p`, each "A" decision is replaced by the expert's
+action with probability p (seeded per episode), for the first rounds of DAgger.
 
 An episode starts after the start countdown (the kart can't move during it) and `--jitter`
 decisions of seeded random steering, so the fly can't memorise one run. Progress is the kart's
@@ -51,6 +57,8 @@ def main() -> None:
     p.add_argument("--jitter", type=int, default=5, help="random-steering decisions after the countdown")
     p.add_argument("--throttle", type=float, default=1.0, help="accelerator held during the fly's decisions (0 to 1)")
     p.add_argument("--record", help="save the latest episode into this folder, for replay.py")
+    p.add_argument("--expert", action="store_true", help="append the expert's action to every record")
+    p.add_argument("--mix", type=float, default=0.0, help="share of A decisions the expert takes over")
     a = p.parse_args()
 
     # The engine prints to stdout from C++; keep the real stdout for the protocol and send
@@ -123,6 +131,21 @@ def main() -> None:
         last_raw = d
         return d + offset
 
+    from expert import Expert
+
+    ex = None
+    mix_rng = np.random.default_rng(0)
+
+    def label() -> bytes:
+        """The expert's action for the current state, and the kart's speed (with --expert)."""
+        if not a.expert:
+            return b""
+        if over or ex is None:
+            return struct.pack("<ffBf", 0.0, 0.0, 0, 0.0)
+        kart = world.karts[0]
+        st, ac, br = ex.act(kart)
+        return struct.pack("<ffBf", st, ac, int(br), float(kart.speed))
+
     def image() -> bytes:
         frame = np.asarray(race.render_data[0].image)
         if a.mirror:
@@ -130,7 +153,7 @@ def main() -> None:
         return game.squash(frame, a.side).tobytes()
 
     def start(seed: int) -> None:
-        nonlocal race, length, best, since_best, over, rec, last_raw
+        nonlocal race, length, best, since_best, over, rec, last_raw, ex, mix_rng
         save()
         if race is not None:
             race.stop()
@@ -145,6 +168,8 @@ def main() -> None:
         track.update()
         length = float(track.length)
         last_raw = None
+        ex = Expert(track)
+        mix_rng = np.random.default_rng(seed + 7_919)
         # The countdown: the kart can't move yet, and accelerating early is penalised.
         world.update()
         while world.time <= 0:
@@ -180,14 +205,23 @@ def main() -> None:
             eye = image()
             if rec is not None:
                 eyes.append(eye)
-            out.write(struct.pack("<fB", 0.0, 0) + eye)
-        elif op == b"S":
-            (steer,) = struct.unpack("<f", read(4))
+            out.write(struct.pack("<fB", 0.0, 0) + eye + label())
+        elif op in (b"S", b"A"):
+            if op == b"S":
+                (steer,) = struct.unpack("<f", read(4))
+                accel, brake = a.throttle, False
+            else:
+                steer, accel, brake = struct.unpack("<ffB", read(9))
+                accel, brake = float(np.clip(accel, 0, 1)), bool(brake)
+                if a.mix > 0 and not over and mix_rng.random() < a.mix:
+                    steer, accel, brake = ex.act(world.karts[0])
             if over:
-                out.write(struct.pack("<fB", 0.0, OVER) + blank)
+                out.write(struct.pack("<fB", 0.0, OVER) + blank + label())
             else:
                 steer = float(np.clip(steer, -1, 1))
-                race.step(pystk2.Action(steer=steer, acceleration=a.throttle))
+                # Brake with no throttle is reverse gear in SuperTuxKart: only brake when moving.
+                brake = brake and float(world.karts[0].speed) > 1.0
+                race.step(pystk2.Action(steer=steer, acceleration=accel, brake=brake))
                 world.update()
                 note("fly", steer)
                 now = progress()
@@ -205,7 +239,7 @@ def main() -> None:
                 eye = blank if over else image()
                 if rec is not None and not over:
                     eyes.append(eye)
-                out.write(struct.pack("<fB", reward, flags) + eye)
+                out.write(struct.pack("<fB", reward, flags) + eye + label())
         elif op == b"Q":
             save()
             break

@@ -48,6 +48,12 @@ pub struct StkConfig {
     /// Set from the readout: turns are proportional (±127) rather than plain (±1).
     #[serde(skip)]
     pub proportional: bool,
+    /// Ask workers for the scripted expert's action with every record (imitation labels).
+    #[serde(skip)]
+    pub expert: bool,
+    /// Share of decisions the expert takes over (DAgger's early rounds).
+    #[serde(skip)]
+    pub mix: f32,
     /// Record game 0's latest episode into this folder (run.json, eye.bin) for
     /// `python/stk/replay.py`.
     #[serde(skip)]
@@ -71,6 +77,8 @@ impl Default for StkConfig {
             jitter: 5,
             throttle: 1.0,
             proportional: false,
+            expert: false,
+            mix: 0.0,
             record: None,
         }
     }
@@ -105,6 +113,25 @@ pub struct StkEnv {
     images: Vec<u8>,
     done: Vec<bool>,
     summaries: Vec<GameSummary>,
+    /// With `expert`: per game, the expert's action for the current image, and the kart's speed.
+    labels: Vec<Label>,
+}
+
+/// The scripted expert's action for the state a game's current image shows (python/stk/expert.py).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Label {
+    pub steer: f32,
+    pub accel: f32,
+    pub brake: bool,
+    pub speed: f32,
+}
+
+/// All three controls for one decision.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Controls {
+    pub steer: f32,
+    pub accel: f32,
+    pub brake: bool,
 }
 
 impl StkEnv {
@@ -130,6 +157,8 @@ impl StkEnv {
                 .args(["--jitter", &cfg.jitter.to_string()])
                 .args(["--throttle", &cfg.throttle.to_string()])
                 .args(cfg.mirror.then_some("--mirror"))
+                .args(cfg.expert.then_some("--expert"))
+                .args(["--mix", &cfg.mix.to_string()])
                 .args(
                     cfg.record
                         .iter()
@@ -158,6 +187,7 @@ impl StkEnv {
             images: vec![0; n * cfg.side * cfg.side],
             done: vec![true; n],
             summaries: vec![GameSummary::default(); n],
+            labels: vec![Label::default(); n],
         })
     }
 
@@ -169,7 +199,31 @@ impl StkEnv {
         rx.read_exact(&mut head).expect("SuperTuxKart worker stopped (its error is above)");
         rx.read_exact(&mut self.images[b * px..(b + 1) * px])
             .expect("SuperTuxKart worker stopped (its error is above)");
+        if self.cfg.expert {
+            let mut l = [0u8; 13];
+            rx.read_exact(&mut l).expect("SuperTuxKart worker stopped (its error is above)");
+            let f = |o: usize| f32::from_le_bytes(l[o..o + 4].try_into().unwrap());
+            self.labels[b] = Label { steer: f(0), accel: f(4), brake: l[8] != 0, speed: f(9) };
+        }
         (f32::from_le_bytes(head[..4].try_into().unwrap()), head[4])
+    }
+
+    /// The expert's action for game `b`'s current image (needs `expert`).
+    pub fn label(&self, b: usize) -> Label {
+        self.labels[b]
+    }
+
+    /// Advance every game one decision with all three controls. Games already over ignore theirs.
+    pub fn step_controls(&mut self, controls: &[Controls], out: &mut Vec<Outcome>) {
+        assert_eq!(controls.len(), self.batch());
+        for (b, c) in controls.iter().enumerate() {
+            let mut msg = vec![b'A'];
+            msg.extend(c.steer.to_le_bytes());
+            msg.extend(c.accel.to_le_bytes());
+            msg.push(c.brake as u8);
+            self.send(b, &msg);
+        }
+        self.collect_step(out);
     }
 
     fn send(&mut self, b: usize, bytes: &[u8]) {
@@ -239,6 +293,16 @@ impl Env for StkEnv {
             msg.extend(self.cfg.steering(t).to_le_bytes());
             self.send(b, &msg);
         }
+        self.collect_step(out);
+    }
+
+    fn summary(&self, b: usize) -> GameSummary {
+        self.summaries[b]
+    }
+}
+
+impl StkEnv {
+    fn collect_step(&mut self, out: &mut Vec<Outcome>) {
         out.clear();
         for b in 0..self.batch() {
             let live = !self.done[b];
@@ -259,10 +323,6 @@ impl Env for StkEnv {
             self.done[b] = o.done;
             out.push(o);
         }
-    }
-
-    fn summary(&self, b: usize) -> GameSummary {
-        self.summaries[b]
     }
 }
 

@@ -80,6 +80,7 @@ pub fn drive(
     mix: f32,
     held_out: bool,
     blind: bool,
+    record: Option<&Path>,
     out: &Path,
 ) -> Result<()> {
     let ro = LinearReadout::load(readout)?;
@@ -90,6 +91,7 @@ pub fn drive(
     }
     stk.expert = true;
     stk.mix = mix;
+    stk.record = record.map(Path::to_path_buf);
     let bs = cfg.run.batch.max(1);
     let mut agent = build_agent(cfg, bs, graph)?;
     let mut env = StkEnv::new(&stk, bs)?;

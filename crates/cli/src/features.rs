@@ -35,7 +35,8 @@ pub fn load_recording(path: &Path) -> Result<Recording> {
 
 pub fn features(cfg: &Config, graph: Option<&Path>, frames: &Path, population: &str, out: &Path) -> Result<()> {
     let rec = load_recording(frames)?;
-    ensure!(rec.side == cfg.view.size, "frames are {0}x{0} but the view is {1}x{1}", rec.side, cfg.view.size);
+    let want = crate::play::image_side(cfg);
+    ensure!(rec.side == want, "frames are {0}x{0} but the config's image is {1}x{1}", rec.side, want);
     let c = flyplay_connectome::load(graph.unwrap_or(&cfg.graph.path))?;
     let sc = c.super_classes.iter().position(|s| s == population);
     let neurons: Vec<u32> =

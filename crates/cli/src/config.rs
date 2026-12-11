@@ -168,7 +168,15 @@ impl Default for RunConfig {
 
 pub fn load(path: &Path) -> Result<Config> {
     let text = std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-    toml::from_str(&text).with_context(|| format!("parsing {}", path.display()))
+    let mut cfg: Config = toml::from_str(&text).with_context(|| format!("parsing {}", path.display()))?;
+    if let Some(cue) = &cfg.vision.cue {
+        // The worker sends two bearings (python/stk/game.py, cue_bearings).
+        anyhow::ensure!(cue.types.len() == 2, "vision.cue.types needs two lists of cell types: near, then far");
+        if let Some(s) = &mut cfg.stk {
+            s.cue = cue.bins;
+        }
+    }
+    Ok(cfg)
 }
 
 #[cfg(test)]

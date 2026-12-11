@@ -150,6 +150,9 @@ enum Cmd {
         blind: bool,
         #[arg(long)]
         gain: Option<f32>,
+        /// Save game 0's latest episode here for python/stk/replay.py (a video at high detail).
+        #[arg(long)]
+        record: Option<PathBuf>,
         #[arg(long)]
         out: PathBuf,
     },
@@ -428,12 +431,24 @@ fn main() -> Result<()> {
             }
             features::features(&cfg, graph.as_deref(), &frames, &population, &out)?
         }
-        Cmd::Drive { config, graph, readout, seed, episodes, decisions, mix, held_out, blind, gain, out } => {
+        Cmd::Drive { config, graph, readout, seed, episodes, decisions, mix, held_out, blind, gain, record, out } => {
             let mut cfg = config::load(&config)?;
             if let Some(g) = gain {
                 cfg.brain.gain = g;
             }
-            drive::drive(&cfg, graph.as_deref(), &readout, seed, episodes, decisions, mix, held_out, blind, &out)?
+            drive::drive(
+                &cfg,
+                graph.as_deref(),
+                &readout,
+                seed,
+                episodes,
+                decisions,
+                mix,
+                held_out,
+                blind,
+                record.as_deref(),
+                &out,
+            )?
         }
         Cmd::Diagnose { config, graph, ticks } => diagnose::diagnose(&config::load(&config)?, graph.as_deref(), ticks)?,
         Cmd::Decode { config, graph, frames, gain, images, ticks, seed } => {

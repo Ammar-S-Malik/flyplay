@@ -14,6 +14,8 @@ Commands (little-endian):
 
 Record: f32 reward (metres of new progress), u8 flags (1 new progress, 2 off road,
 4 episode over), then side*side grey bytes (row-major; zeros once the episode is over).
+With `--cue B`, the frame's last 2B bytes carry the look-ahead cue (game.cue_code): the bearings
+of two points ahead on the centre line, an engineered input from track geometry.
 With `--expert`, each record then carries the scripted expert's action for the state the image
 shows (expert.py: f32 steer, f32 acceleration, u8 brake) and f32 speed: training labels for
 imitation, never input to the fly. With `--mix p`, each "A" decision is replaced by the expert's
@@ -52,6 +54,7 @@ def main() -> None:
     p.add_argument("--step", type=float, default=0.1, help="game seconds per decision")
     p.add_argument("--size", default="128x96", help="render size, WxH")
     p.add_argument("--side", type=int, default=32)
+    p.add_argument("--view", default="", help="column-view frame, rgbWxH or greyWxH, filling side*side bytes")
     p.add_argument("--mirror", action="store_true", help="flip the image left to right")
     p.add_argument("--stall", type=float, default=5.0, help="game seconds without new progress that end an episode")
     p.add_argument("--jitter", type=int, default=5, help="random-steering decisions after the countdown")
@@ -59,6 +62,7 @@ def main() -> None:
     p.add_argument("--record", help="save the latest episode into this folder, for replay.py")
     p.add_argument("--expert", action="store_true", help="append the expert's action to every record")
     p.add_argument("--mix", type=float, default=0.0, help="share of A decisions the expert takes over")
+    p.add_argument("--cue", type=int, default=0, help="look-ahead cue bins per bearing (0: none), in the frame's tail")
     a = p.parse_args()
 
     # The engine prints to stdout from C++; keep the real stdout for the protocol and send
@@ -99,13 +103,15 @@ def main() -> None:
             with open(os.path.join(a.record, "eye.bin"), "wb") as f:
                 f.write(b"".join(eyes))
 
-    def note(kind: str, steer: float) -> None:
+    def note(kind: str, steer: float, accel: float = 1.0, brake: bool = False) -> None:
         if rec is not None:
             k = world.karts[0]
             rec["decisions"].append(
                 {
                     "kind": kind,
                     "steer": steer,
+                    "accel": accel,
+                    "brake": brake,
                     "location": [float(v) for v in k.location],
                     "progress": progress(),
                     "speed": float(k.speed),
@@ -150,7 +156,12 @@ def main() -> None:
         frame = np.asarray(race.render_data[0].image)
         if a.mirror:
             frame = frame[:, ::-1]
-        return game.squash(frame, a.side).tobytes()
+        cue = None
+        if a.cue:
+            near, far = game.cue_bearings(world.karts[0], ex)
+            sign = -1.0 if a.mirror else 1.0
+            cue = game.cue_code((sign * near, sign * far), a.cue)
+        return game.eye(frame, a.side, a.view, cue).tobytes()
 
     def start(seed: int) -> None:
         nonlocal race, length, best, since_best, over, rec, last_raw, ex, mix_rng
@@ -177,7 +188,7 @@ def main() -> None:
             world.update()
         if a.record:
             rec = {"track": config.track, "seed": seed, "race_seed": config.seed, "step": a.step,
-                   "size": a.size, "side": a.side, "mirror": a.mirror, "throttle": a.throttle, "length": length, "decisions": []}
+                   "size": a.size, "side": a.side, "view": a.view, "cue": a.cue, "mirror": a.mirror, "throttle": a.throttle, "length": length, "decisions": []}
             eyes.clear()
         rng = np.random.default_rng(seed)
         for _ in range(a.jitter):
@@ -223,7 +234,7 @@ def main() -> None:
                 brake = brake and float(world.karts[0].speed) > 1.0
                 race.step(pystk2.Action(steer=steer, acceleration=accel, brake=brake))
                 world.update()
-                note("fly", steer)
+                note("fly", steer, accel, brake)
                 now = progress()
                 reward, flags = 0.0, 0
                 if now > best:

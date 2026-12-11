@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 
 import numpy as np
@@ -59,7 +60,13 @@ def main() -> None:
     with open(os.path.join(a.folder, "run.json")) as f:
         run = json.load(f)
     side = run["side"]
-    eyes = np.fromfile(os.path.join(a.folder, "eye.bin"), dtype=np.uint8).reshape(-1, side, side)
+    eyes = np.fromfile(os.path.join(a.folder, "eye.bin"), dtype=np.uint8)
+    if run.get("view"):  # a column-view frame: W x H x channels
+        m = re.fullmatch(r"(rgb|grey)(\d+)x(\d+)", run["view"])
+        ew, eh = int(m[2]), int(m[3])
+        eyes = eyes.reshape(-1, eh, ew, 3) if m[1] == "rgb" else eyes.reshape(-1, eh, ew)
+    else:
+        eyes = eyes.reshape(-1, side, side)
     decisions = run["decisions"]
     n_fly = sum(d["kind"] == "fly" for d in decisions)
 
@@ -107,7 +114,8 @@ def main() -> None:
         dr.rounded_rectangle([x0 - 14, y0 - int(56 * s), x0 + eye_px + 14, height - pad], 18, fill=PANEL + (200,))
         dr.text((x0, y0 - int(46 * s)), "What the fly sees", font=small, fill=DIM)
         if fly_i is not None and fly_i < len(eyes):
-            eye = Image.fromarray(eyes[fly_i]).resize((eye_px, eye_px), Image.NEAREST).convert("RGB")
+            e = eyes[fly_i]
+            eye = Image.fromarray(e).resize((eye_px, eye_px * e.shape[0] // e.shape[1]), Image.NEAREST).convert("RGB")
             im.paste(eye, (x0, y0))
         # Steering bar under the eye.
         by = y0 + eye_px + int(30 * s)
@@ -142,8 +150,8 @@ def main() -> None:
     worst = 0.0
     for k, d in enumerate(decisions):
         for j in range(a.sub):
-            gas = run.get("throttle", 1.0) if d["kind"] == "fly" else 1.0
-            race.step(pystk2.Action(steer=d["steer"], acceleration=gas))
+            gas = d.get("accel", run.get("throttle", 1.0)) if d["kind"] == "fly" else 1.0
+            race.step(pystk2.Action(steer=d["steer"], acceleration=gas, brake=bool(d.get("brake", False))))
             img = np.asarray(race.render_data[0].image)
             shown = fly_i if d["kind"] == "fly" else None
             video.send(np.ascontiguousarray(frame(img, d, shown)).tobytes())

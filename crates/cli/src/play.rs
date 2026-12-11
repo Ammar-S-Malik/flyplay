@@ -17,7 +17,7 @@ use flyplay_vision::Retina;
 use crate::config::Config;
 
 /// Side of the image the game gives: Doom's or SuperTuxKart's eye image, or Snake's view.
-fn image_side(cfg: &Config) -> usize {
+pub fn image_side(cfg: &Config) -> usize {
     match (&cfg.doom, &cfg.stk) {
         (Some(d), _) => d.side,
         (_, Some(s)) => s.side,
@@ -72,12 +72,13 @@ pub fn build_agent(cfg: &Config, batch: usize, graph: Option<&Path>) -> Result<A
     let lesioned = c.select(&cfg.graph.lesion_types, None);
     brain.lesion(&lesioned);
     eprintln!(
-        "graph {} ({} neurons, {} edges)\n  photoreceptor taps {} (uncovered pixels {})\n  steering neurons {} left, {} right\n  lesioned neurons {}",
+        "graph {} ({} neurons, {} edges)\n  photoreceptor taps {} (uncovered pixels {})\n  look-ahead cue taps {}\n  steering neurons {} left, {} right\n  lesioned neurons {}",
         path.display(),
         c.n_neurons(),
         c.csr.nnz(),
         retina.taps.len(),
         retina.uncovered_pixels(),
+        retina.cue_taps.len(),
         readout.left.len(),
         readout.right.len(),
         lesioned.len()

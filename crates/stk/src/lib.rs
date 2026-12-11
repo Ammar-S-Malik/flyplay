@@ -30,10 +30,14 @@ pub struct StkConfig {
     pub held_out: Vec<String>,
     /// Game seconds per decision.
     pub step: f32,
-    /// Render size, such as `128x96`. The fly's image is always squashed to `side` × `side` grey.
+    /// Render size, such as `128x96`. The fly's image is squashed to `side` × `side` grey,
+    /// unless `view` is set.
     pub size: String,
-    /// Side of the fly's square image.
+    /// The fly's frame is `side` × `side` values.
     pub side: usize,
+    /// Column-view frame (`rgbWxH` or `greyWxH`, filling the `side` × `side` values), for a
+    /// vision config with `columns`. Empty: the square grey image.
+    pub view: String,
     /// Flip images left to right: a control for whether steering follows what the fly sees.
     pub mirror: bool,
     /// Steering (0 to 1) for a plain left or right turn. Proportional turns (±127) scale
@@ -54,6 +58,10 @@ pub struct StkConfig {
     /// Share of decisions the expert takes over (DAgger's early rounds).
     #[serde(skip)]
     pub mix: f32,
+    /// Look-ahead cue bins per bearing in the frame's tail (0: none). Set from `[vision.cue]`
+    /// when the config loads.
+    #[serde(skip)]
+    pub cue: usize,
     /// Record game 0's latest episode into this folder (run.json, eye.bin) for
     /// `python/stk/replay.py`.
     #[serde(skip)]
@@ -71,6 +79,7 @@ impl Default for StkConfig {
             step: 0.1,
             size: "128x96".into(),
             side: 32,
+            view: String::new(),
             mirror: false,
             steer: 0.5,
             stall: 5.0,
@@ -79,6 +88,7 @@ impl Default for StkConfig {
             proportional: false,
             expert: false,
             mix: 0.0,
+            cue: 0,
             record: None,
         }
     }
@@ -153,12 +163,14 @@ impl StkEnv {
                 .args(["--step", &cfg.step.to_string()])
                 .args(["--size", &cfg.size])
                 .args(["--side", &cfg.side.to_string()])
+                .args(["--view", &cfg.view])
                 .args(["--stall", &cfg.stall.to_string()])
                 .args(["--jitter", &cfg.jitter.to_string()])
                 .args(["--throttle", &cfg.throttle.to_string()])
                 .args(cfg.mirror.then_some("--mirror"))
                 .args(cfg.expert.then_some("--expert"))
                 .args(["--mix", &cfg.mix.to_string()])
+                .args(["--cue", &cfg.cue.to_string()])
                 .args(
                     cfg.record
                         .iter()

@@ -1,0 +1,52 @@
+# SuperTuxKart, ten training tracks and four held out, seen through the column view in grey (brightness only)
+# (real FlyWire connectome at gain 2, trained descending-neuron readout). Needs data/flywire/r16_columns.csv
+# from python/stk/r16_columns.py.
+# Needs the Python side: `uv sync` in python/, plus on Windows SuperTuxKart's DLL pack in
+# data/stk/dlls (see python/stk/game.py).
+
+[graph]
+path = "data/flywire.bin"
+lesion_types = []
+
+[brain]
+steps_per_tick = 10
+gain = 2.0
+normalize_input = true
+
+[vision]
+input_types = ["R7", "R8", "R1-6"]
+# Column view: the image laid over the eye columns, in colour (R7 blue, R8 green, R1-6 brightness).
+columns = ["data/flywire/column_assignment.csv.gz", "data/flywire/r16_columns.csv"]
+image = [64, 48, 3]
+colour = false
+
+[readout]
+steering_types = ["DNa01", "DNa02"]
+# Turn on changes in the left-right difference over a 5-tick running baseline.
+threshold = 0.0003
+baseline_ticks = 5.0
+ipsilateral = true
+
+[stk]
+
+# Revision after milestone 7: ten training tracks, four held out (docs/notes/2026-12-11-stk-many-tracks.md).
+tracks = ["abyss", "black_forest", "hacienda", "lighthouse", "minigolf", "ravenbridge_mansion", "scotland", "snowtuxpeak", "xr591", "zengarden"]
+held_out = ["cornfield_crossing", "fortmagma", "sandtrack", "snowmountain"]
+# Game seconds per decision.
+step = 0.1
+size = "128x96"
+# 64 x 48 x 3 = 9,216 values = 96 x 96.
+side = 96
+view = "rgb64x48"
+# Steering for a plain left or right turn (full lock is 1).
+steer = 0.5
+# An episode ends after this many game seconds without new progress.
+stall = 5.0
+# Decisions of seeded random steering after the countdown.
+jitter = 5
+
+[run]
+batch = 8
+# 60 s of racing at 0.1 s per decision.
+max_ticks = 600
+seed = 0

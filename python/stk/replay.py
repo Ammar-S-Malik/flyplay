@@ -97,6 +97,10 @@ def main() -> None:
 
     def frame(img: np.ndarray, d: dict, fly_i: int | None) -> np.ndarray:
         im = Image.fromarray(img)
+        if im.size != (width, height):
+            # The game has now and then handed back a frame at half size; ffmpeg needs every frame
+            # at the size it was opened with.
+            im = im.resize((width, height), Image.BILINEAR)
         dr = ImageDraw.Draw(im, "RGBA")
         # Eye panel, bottom left: the exact image the fly decided on.
         x0, y0 = pad, height - pad - eye_px - int(130 * s)

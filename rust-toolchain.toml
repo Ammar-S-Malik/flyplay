@@ -1,5 +1,0 @@
-# One Rust version for local builds and CI, so a new release's lints never break
-# CI by surprise. Raise it deliberately and fix the new lints in the same change.
-[toolchain]
-channel = "1.100.0"
-components = ["rustfmt", "clippy"]

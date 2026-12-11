@@ -250,6 +250,7 @@ impl Env for DoomEnv {
                     got_food: flags & PICKED_UP != 0,
                     died: live && flags & DIED != 0,
                     done: flags & OVER != 0,
+                    punished: false,
                 };
                 if live {
                     let s = &mut self.summaries[b];

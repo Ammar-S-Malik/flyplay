@@ -1,0 +1,69 @@
+# Stage B design: dopamine learning in the mushroom body (2026-12-11)
+
+Milestone 6 of [plan.md](../plan.md). Stage A tunes gains by evolution, between lifetimes. Stage B lets one fly learn within a session, from reward and punishment, through the mushroom body.
+
+## What learns
+
+Only the **Kenyon cell → MBON synapses**, as in the fly. In FlyWire there are 5,177 Kenyon cells (11 types), 96 MBONs (35 types) and **26,937 Kenyon cell → MBON connections**. Everything else stays fixed.
+
+Every brain in a batch shares one weight matrix, so plasticity is a per-brain change `dw` on top of it, kept only for those 26,937 connections: about 215,000 values for a batch of 8. In the simulation step, an MBON's input gets an extra `Σ dw · x` over its Kenyon cell inputs; no other row changes.
+
+## The learning signal comes from the wiring
+
+The fly's mushroom body is split into compartments: each dopamine neuron type innervates one compartment, where one MBON type takes its output. FlyWire records this as dopamine neuron → MBON connections (915 of them; 85 of the 96 MBONs receive some). So each MBON's dopamine level is read from the connectome rather than from a hand-made table:
+
+```text
+DA_m = Σ_j |W_mj| · r_j        over the PAM and PPL1 neurons j that connect to MBON m
+```
+
+## The rule (three-factor)
+
+For a connection from Kenyon cell `k` to MBON `m`, per brain:
+
+```text
+trace_k  ← trace_k + (r_k − trace_k) / τ_trace          (recent Kenyon cell activity)
+dw_km    ← dw_km − η · DA_m · trace_k · w_km − ρ · dw_km  (dopamine depresses; slow recovery)
+dw_km    clamped to [−w_km, 0]                           (a synapse can weaken to zero, never flip)
+```
+
+Dopamine depresses the Kenyon cell → MBON synapses of recently active Kenyon cells, which is what pairing does in the fly. There is no separate potentiation; the slow recovery `ρ` brings unused synapses back. Reward and punishment act through different compartments (PAM mostly in the horizontal lobes, PPL1 in the vertical), so which MBONs lose drive depends on whether the moment was rewarded or punished. Whether that changes steering for the better is the experiment, not an assumption.
+
+The rule is written from the published biology and the three-factor idea credited to SuperFly64; no code is copied.
+
+## Reward and punishment
+
+They drive dopamine neurons, never the eyes or the steering:
+
+- **PAM (307 neurons, reward):** input current proportional to the metres of new progress in the last decision, capped.
+- **PPL1 (16 neurons, punishment):** input current while the kart is off road. The worker already reports it; `Outcome` gains a `punished` flag to carry it. Wrong-way time and rescues aren't reported yet; they can be added later.
+
+## A session
+
+One brain drives a session of K episodes on different seeds. Activity resets between episodes; `dw` does not. Each condition runs the same sessions on the same seeds:
+
+| Condition | What differs |
+| --- | --- |
+| Learning | η > 0 |
+| Frozen | η = 0 (the Stage A fly as it is) |
+| Mushroom body removed | Kenyon cells lesioned, η > 0 |
+
+All start from the Stage A gains of the real graph. The measure is improvement within a session: the last two episodes against the first two, compared between conditions on the same seeds.
+
+**Gate (plan):** with learning on, the fly improves within a session; frozen and mushroom-body-removed brains don't.
+
+## Load
+
+Batch 8 (8 SuperTuxKart workers), 6 brain threads, below-normal priority: the PC crashed under 32 workers on 2026-12-10. Plastic state is small; the extra cost per step is the 96 MBON rows.
+
+## Risks
+
+- **Kenyon cells may barely see the road.** Most Kenyon cells are olfactory; only some (for example `KCg-d`, `KCab-p`) get visual input. If their activity hardly changes with the scene, nothing useful can be learned. Check first: Kenyon cell activity in a probe run, by type.
+- **Parameters.** η, τ_trace, ρ and the reward and punishment currents are new. Tune them on training seeds only, with the frozen condition as the reference, and report every setting tried.
+- **Sessions are short.** A session of 10 episodes is about 3–4 minutes of driving; the fly may need more.
+
+## First checks (2026-12-11, smoke runs: 2 sessions of 4 episodes, 60 decisions each)
+
+- **The machinery works.** `flyplay learn` finds 26,937 Kenyon cell → MBON synapses onto 84 MBONs, drives 307 PAM and 16 PPL1 neurons, and keeps learned changes across episodes. Brain tests cover the rule (15 pass).
+- **Tonic dopamine was teaching.** With the raw dopamine level, synapses weakened about 8% per 6-second episode whatever happened, heading for all silenced within a dozen episodes. Learning now follows dopamine above its running average over 50 decisions (`baseline_ticks`); depression then levels off near 7%.
+- **Kenyon cells are saturated.** With the Stage A gains, 97% of Kenyon cells are above 10% of the maximum rate (mean rate 0.92). In the fly about 5–10% fire at once. Raising every Kenyon cell type's threshold (`kc_threshold`, engineered) gives: 0.9 → 47% active, 1.5 → 24%, 2.5 → 1.7%, 4 → none. About 2.0 should give fly-like sparseness.
+- **Warning: the mushroom body may not steer.** Across those settings, including none active, the 6-second scores were the same (49–53 m). Next check, on full-length fresh races: the trained fly with all MBONs removed against the intact fly. If they drive alike, Kenyon cell → MBON learning cannot change behaviour through this readout, and Stage B as designed has nothing to act on.

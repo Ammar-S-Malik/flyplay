@@ -33,6 +33,8 @@ pub struct Config {
     pub eye: EyeConfig,
     /// Stage A evolution strategies (`flyplay evolve`).
     pub es: EsConfig,
+    /// Stage B: dopamine-gated Kenyon cell → MBON plasticity (`flyplay learn`).
+    pub plasticity: Option<flyplay_brain::PlasticityConfig>,
     /// The body's target input: the biggest pillar or medkit in sight drives these visual
     /// cell types on its side, as Doodle Fly and similar demos do, instead of relying on the
     /// compound eye alone. An engineered input, not trained.

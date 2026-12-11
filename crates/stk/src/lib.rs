@@ -43,6 +43,8 @@ pub struct StkConfig {
     pub stall: f32,
     /// Decisions of seeded random steering after the countdown, so starts differ.
     pub jitter: u32,
+    /// Accelerator held while the fly steers (the random start always uses full throttle).
+    pub throttle: f32,
     /// Set from the readout: turns are proportional (±127) rather than plain (±1).
     #[serde(skip)]
     pub proportional: bool,
@@ -67,6 +69,7 @@ impl Default for StkConfig {
             steer: 0.5,
             stall: 5.0,
             jitter: 5,
+            throttle: 1.0,
             proportional: false,
             record: None,
         }
@@ -86,6 +89,7 @@ impl StkConfig {
 
 const READY: &[u8; 8] = b"FLYSTK01";
 const PROGRESS: u8 = 1;
+const OFF_ROAD: u8 = 2;
 const OVER: u8 = 4;
 
 struct Worker {
@@ -124,6 +128,7 @@ impl StkEnv {
                 .args(["--side", &cfg.side.to_string()])
                 .args(["--stall", &cfg.stall.to_string()])
                 .args(["--jitter", &cfg.jitter.to_string()])
+                .args(["--throttle", &cfg.throttle.to_string()])
                 .args(cfg.mirror.then_some("--mirror"))
                 .args(
                     cfg.record
@@ -238,7 +243,13 @@ impl Env for StkEnv {
         for b in 0..self.batch() {
             let live = !self.done[b];
             let (reward, flags) = self.read_record(b);
-            let o = Outcome { reward, got_food: flags & PROGRESS != 0, died: false, done: flags & OVER != 0 };
+            let o = Outcome {
+                reward,
+                got_food: flags & PROGRESS != 0,
+                died: false,
+                done: flags & OVER != 0,
+                punished: flags & OFF_ROAD != 0,
+            };
             if live {
                 let s = &mut self.summaries[b];
                 s.ticks += 1;

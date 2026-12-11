@@ -141,7 +141,18 @@ fn run(
             }
             agent.retina.apply(&img, &mut agent.brain.ext, bs, b);
         }
+        // Stage B: the last decision's progress and punishment drive the dopamine neurons.
+        if let Some(pl) = agent.brain.plastic.as_ref() {
+            for b in 0..bs {
+                let (metres, punished) = match outcomes.get(b) {
+                    Some(o) if !env.done(b) => (o.reward, o.punished),
+                    _ => (0.0, false),
+                };
+                pl.drive(&mut agent.brain.ext, b, metres, punished);
+            }
+        }
         agent.brain.tick(&agent.params);
+        agent.brain.learn();
         let signal0 = agent.readout.signal(&agent.brain, 0);
         for (b, t) in turns.iter_mut().enumerate() {
             *t = agent.readout.turn(&agent.brain, b);

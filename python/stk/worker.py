@@ -49,6 +49,7 @@ def main() -> None:
     p.add_argument("--mirror", action="store_true", help="flip the image left to right")
     p.add_argument("--stall", type=float, default=5.0, help="game seconds without new progress that end an episode")
     p.add_argument("--jitter", type=int, default=5, help="random-steering decisions after the countdown")
+    p.add_argument("--throttle", type=float, default=1.0, help="accelerator held during the fly's decisions (0 to 1)")
     p.add_argument("--record", help="save the latest episode into this folder, for replay.py")
     a = p.parse_args()
 
@@ -151,7 +152,7 @@ def main() -> None:
             world.update()
         if a.record:
             rec = {"track": config.track, "seed": seed, "race_seed": config.seed, "step": a.step,
-                   "size": a.size, "side": a.side, "mirror": a.mirror, "length": length, "decisions": []}
+                   "size": a.size, "side": a.side, "mirror": a.mirror, "throttle": a.throttle, "length": length, "decisions": []}
             eyes.clear()
         rng = np.random.default_rng(seed)
         for _ in range(a.jitter):
@@ -186,7 +187,7 @@ def main() -> None:
                 out.write(struct.pack("<fB", 0.0, OVER) + blank)
             else:
                 steer = float(np.clip(steer, -1, 1))
-                race.step(pystk2.Action(steer=steer, acceleration=1.0))
+                race.step(pystk2.Action(steer=steer, acceleration=a.throttle))
                 world.update()
                 note("fly", steer)
                 now = progress()

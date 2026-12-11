@@ -5,6 +5,7 @@ mod config;
 mod decoding;
 mod diagnose;
 mod evolve;
+mod learn;
 mod play;
 mod watch;
 
@@ -172,6 +173,27 @@ enum Cmd {
         /// Start from gains saved by an earlier run instead of the config's uniform gain.
         #[arg(long)]
         init: Option<PathBuf>,
+    },
+    /// Stage B: sessions of several episodes in a row, learning Kenyon cell -> MBON synapses
+    /// from dopamine; prints the score by episode number.
+    Learn {
+        #[arg(long, default_value = "configs/stage-b-stk.toml")]
+        config: PathBuf,
+        #[arg(long)]
+        graph: Option<PathBuf>,
+        /// Start from gains saved by Stage A.
+        #[arg(long)]
+        gains: Option<PathBuf>,
+        /// Sessions, a multiple of [run] batch.
+        #[arg(long, default_value_t = 16)]
+        sessions: usize,
+        #[arg(long, default_value_t = 10)]
+        episodes: usize,
+        #[arg(long, default_value = "learning")]
+        label: String,
+        /// Folder for episodes.csv.
+        #[arg(long)]
+        out: PathBuf,
     },
     /// Body milestone 2: a still pillar on one side, seen through the compound eyes, and the
     /// steering neurons' response.
@@ -377,6 +399,9 @@ fn main() -> Result<()> {
         )?,
         Cmd::Evolve { config, graph, generations, out, init } => {
             evolve::evolve(&config::load(&config)?, graph.as_deref(), generations, &out, init.as_deref())?
+        }
+        Cmd::Learn { config, graph, gains, sessions, episodes, label, out } => {
+            learn::learn(&config::load(&config)?, graph.as_deref(), gains.as_deref(), sessions, episodes, &label, &out)?
         }
     }
     Ok(())

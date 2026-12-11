@@ -138,7 +138,8 @@ def main() -> None:
     worst = 0.0
     for k, d in enumerate(decisions):
         for j in range(a.sub):
-            race.step(pystk2.Action(steer=d["steer"], acceleration=1.0))
+            gas = run.get("throttle", 1.0) if d["kind"] == "fly" else 1.0
+            race.step(pystk2.Action(steer=d["steer"], acceleration=gas))
             img = np.asarray(race.render_data[0].image)
             shown = fly_i if d["kind"] == "fly" else None
             video.send(np.ascontiguousarray(frame(img, d, shown)).tobytes())

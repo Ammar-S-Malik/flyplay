@@ -18,6 +18,9 @@ pub struct Outcome {
     pub died: bool,
     /// The game is over, by death or by timeout.
     pub done: bool,
+    /// Something to punish happened this tick (SuperTuxKart: the kart is off road). Drives the
+    /// punishment dopamine neurons in Stage B; never seen by the eyes or the steering.
+    pub punished: bool,
 }
 
 /// Running totals for one game.
@@ -123,6 +126,7 @@ impl Env for SnakeEnv {
             got_food: r.ate,
             died: r.died,
             done: r.done(),
+            punished: false,
         }));
     }
 

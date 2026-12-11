@@ -17,6 +17,7 @@
 //! State is laid out neuron-major (`r[i * batch + b]`), so the batch values
 //! for one neuron sit together and the inner loop is a short dense vector.
 
+mod plastic;
 mod readout;
 
 use std::sync::Arc;
@@ -30,6 +31,7 @@ use serde::{Deserialize, Serialize};
 /// a tick 2.5–4× slower than on a fresh brain. Nothing this small affects behaviour.
 pub const RATE_FLOOR: f32 = 1e-30;
 
+pub use plastic::{Plastic, PlasticStats, PlasticityConfig};
 pub use readout::{Readout, ReadoutConfig, Turn, FULL_TURN};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -132,6 +134,8 @@ pub struct Brain {
     pub ext: Vec<f32>,
     /// 1 for live neurons, 0 for lesioned ones.
     mask: Vec<f32>,
+    /// Stage B: learned changes to Kenyon cell → MBON synapses, if learning is on.
+    pub plastic: Option<Plastic>,
 }
 
 impl Brain {
@@ -161,6 +165,19 @@ impl Brain {
             x: vec![0.0; n * batch],
             ext: vec![0.0; n * batch],
             mask: vec![1.0; n],
+            plastic: None,
+        }
+    }
+
+    /// Turn on Stage B plasticity (Kenyon cell → MBON), starting from no learned change.
+    pub fn enable_plasticity(&mut self, type_names: &[String], cfg: PlasticityConfig) {
+        self.plastic = Some(Plastic::new(&self.w, &self.cell_type, type_names, cfg, self.batch));
+    }
+
+    /// One Stage B learning update from the current rates (call once per tick).
+    pub fn learn(&mut self) {
+        if let Some(p) = self.plastic.as_mut() {
+            p.learn(&self.r);
         }
     }
 
@@ -196,10 +213,13 @@ impl Brain {
         }
     }
 
-    /// Reset all activity to zero (between games), keeping lesions.
+    /// Reset all activity to zero (between games), keeping lesions and anything learned.
     pub fn reset(&mut self) {
         self.r.fill(0.0);
         self.ext.fill(0.0);
+        if let Some(p) = self.plastic.as_mut() {
+            p.reset_traces();
+        }
     }
 
     /// Reset one brain of the batch.
@@ -223,7 +243,7 @@ impl Brain {
             }
         });
 
-        let (w, x) = (&*self.w, &self.x);
+        let (w, x, plastic) = (&*self.w, &self.x, self.plastic.as_ref());
         let (dt, r_max) = (self.cfg.dt, self.cfg.r_max);
         self.r.par_chunks_mut(bs).zip(self.ext.par_chunks(bs)).enumerate().with_min_len(256).for_each(|(i, (r, e))| {
             let (cols, ws) = w.row(i);
@@ -238,6 +258,9 @@ impl Brain {
                     for l in 0..lanes {
                         acc[l] += wv * xs[l];
                     }
+                }
+                if let Some(pl) = plastic {
+                    pl.add_row(i, x, b0, lanes, &mut acc);
                 }
                 for (l, &a) in acc.iter().enumerate().take(lanes) {
                     let b = b0 + l;
@@ -375,6 +398,128 @@ mod tests {
         }
         assert_eq!(many.rate(1, 0), 0.0); // zero gain on the input neuron blocks the chain
         assert!(many.rate(1, 5) < many.rate(1, 9));
+    }
+
+    /// Kenyon cell 0 and dopamine neuron 2 both drive MBON 1; neuron 3 is unrelated.
+    fn mushroom_body() -> Connectome {
+        let n = 4;
+        Connectome {
+            neurons: Neurons {
+                root_id: (0..n as i64).collect(),
+                cell_type: vec![0, 1, 2, 3],
+                super_class: vec![0; n],
+                side: vec![Side::Unknown; n],
+                nt: vec![Nt::Ach, Nt::Ach, Nt::Da, Nt::Ach],
+            },
+            cell_types: vec!["KCg".into(), "MBON01".into(), "PAM01".into(), "other".into()],
+            super_classes: vec!["x".into()],
+            csr: Csr::from_triples(n, vec![(1, 0, 10.0), (1, 2, 2.0), (3, 0, 5.0)]),
+            provenance: String::new(),
+        }
+    }
+
+    fn mb_brain(lr: f32, batch: usize) -> Brain {
+        let c = mushroom_body();
+        let mut b = Brain::new(&c, BrainConfig { tau: 1.0, ..Default::default() }, batch);
+        b.enable_plasticity(
+            &c.cell_types,
+            PlasticityConfig { lr, recover: 0.0, baseline_ticks: 0.0, ..Default::default() },
+        );
+        b
+    }
+
+    #[test]
+    fn plasticity_finds_the_mushroom_body() {
+        let b = mb_brain(0.1, 1);
+        let p = b.plastic.as_ref().unwrap();
+        assert_eq!((p.n_kcs(), p.n_mbons(), p.n_edges()), (1, 1, 1));
+        assert_eq!(p.reward_neurons, vec![2]);
+    }
+
+    #[test]
+    fn dopamine_with_kenyon_activity_depresses_only_that_brain() {
+        let mut b = mb_brain(0.5, 2);
+        let p = Params::uniform(4, 2, &b.cfg);
+        // Both brains see the Kenyon cell active; only brain 0 gets dopamine.
+        for _ in 0..40 {
+            b.ext[0] = 1.0; // neuron 0, brain 0
+            b.ext[1] = 1.0; // neuron 0, brain 1
+            let pl = b.plastic.as_ref().unwrap();
+            let mut ext = std::mem::take(&mut b.ext);
+            pl.drive(&mut ext, 0, 10.0, false);
+            pl.drive(&mut ext, 1, 0.0, false);
+            b.ext = ext;
+            b.tick(&p);
+            b.learn();
+        }
+        let s0 = b.plastic.as_ref().unwrap().stats(b.rates(), 0);
+        let s1 = b.plastic.as_ref().unwrap().stats(b.rates(), 1);
+        assert!(s0.depression < -0.5, "brain 0 depressed: {s0:?}");
+        assert_eq!(s1.depression, 0.0, "brain 1 untouched: {s1:?}");
+        assert!(s0.depression >= -1.0);
+        // Same Kenyon input, weaker synapse: brain 0's MBON gets less from the Kenyon cell.
+        b.ext.fill(0.0);
+        b.ext[0] = 1.0;
+        b.ext[1] = 1.0;
+        b.tick(&p);
+        assert!(b.rate(1, 0) < b.rate(1, 1));
+        // Unrelated neuron 3 is not plastic.
+        assert_eq!(b.rate(3, 0), b.rate(3, 1));
+    }
+
+    #[test]
+    fn steady_dopamine_teaches_less_than_raw_dopamine() {
+        let c = mushroom_body();
+        let run = |baseline_ticks: f32| {
+            let mut b = Brain::new(&c, BrainConfig { tau: 1.0, ..Default::default() }, 1);
+            b.enable_plasticity(
+                &c.cell_types,
+                PlasticityConfig { lr: 0.05, recover: 0.0, baseline_ticks, ..Default::default() },
+            );
+            let p = Params::uniform(4, 1, &b.cfg);
+            for _ in 0..200 {
+                b.ext[0] = 1.0;
+                b.ext[2] = 0.5; // the dopamine neuron, steady
+                b.tick(&p);
+                b.learn();
+            }
+            b.plastic.as_ref().unwrap().stats(b.rates(), 0).depression
+        };
+        let (raw, phasic) = (run(0.0), run(50.0));
+        assert!(raw < -0.5, "raw {raw}");
+        assert!(phasic > raw / 4.0, "phasic {phasic} vs raw {raw}");
+    }
+
+    #[test]
+    fn frozen_matches_no_plasticity_and_learning_survives_reset() {
+        let c = mushroom_body();
+        let mut plain = Brain::new(&c, BrainConfig { tau: 1.0, ..Default::default() }, 1);
+        let mut frozen = mb_brain(0.0, 1);
+        let p = Params::uniform(4, 1, &plain.cfg);
+        for _ in 0..20 {
+            plain.ext[0] = 1.0;
+            plain.ext[2] = 1.0;
+            frozen.ext[0] = 1.0;
+            frozen.ext[2] = 1.0;
+            plain.tick(&p);
+            frozen.tick(&p);
+            frozen.learn();
+        }
+        assert_eq!(plain.rates(), frozen.rates());
+
+        let mut learner = mb_brain(0.5, 1);
+        for _ in 0..20 {
+            learner.ext[0] = 1.0;
+            learner.ext[2] = 1.0;
+            learner.tick(&p);
+            learner.learn();
+        }
+        let before = learner.plastic.as_ref().unwrap().stats(learner.rates(), 0).depression;
+        assert!(before < 0.0);
+        learner.reset();
+        let after = learner.plastic.as_ref().unwrap().stats(learner.rates(), 0);
+        assert_eq!(after.depression, before);
+        assert_eq!(after.kc_trace, 0.0);
     }
 
     #[test]

@@ -196,6 +196,7 @@ def args():
     p.add_argument("--resume", help="a readout.pt to continue from")
     p.add_argument("--eval", help="evaluate this readout.pt instead of training")
     p.add_argument("--gpu-share", type=float, default=0.45)
+    p.add_argument("--duty", type=float, default=1.0, help="fraction of the time spent working; the rest is idle")
     return p.parse_args()
 
 
@@ -235,6 +236,7 @@ def train(a) -> None:
         dones = torch.zeros(T, n, device=dev)
         finished = []
         for t in range(T):
+            t0 = time.time()
             raw = agent.observe(frames)
             norm.update(raw)
             x = norm(raw)
@@ -244,6 +246,7 @@ def train(a) -> None:
                 act = dist.sample()
             obs[t], acts[t], logp[t], vals[t] = x, act, dist.log_prob(act), v
             frames, r, d, infos = races.step(act.cpu().numpy())
+            rest(t0, a.duty)
             rews[t] = torch.tensor(r * a.reward_scale, device=dev)
             dones[t] = torch.tensor(d, dtype=torch.float32, device=dev)
             for i in np.flatnonzero(d):
@@ -314,6 +317,12 @@ def train(a) -> None:
     races.close()
 
 
+def rest(t0: float, duty: float) -> None:
+    """Sleep so the brain and the games are busy only a fraction `duty` of the time (leaves the PC usable)."""
+    if duty < 1:
+        time.sleep((time.time() - t0) * (1 / duty - 1))
+
+
 def evaluate(a) -> None:
     dev = "cuda"
     ck = torch.load(a.eval, weights_only=False)
@@ -333,10 +342,12 @@ def evaluate(a) -> None:
     done = np.zeros(n, bool)
     results = [None] * n
     while not done.all():
+        t0 = time.time()
         x = norm(agent.observe(frames))
         with torch.no_grad():
             act = model(x)[0].argmax(1).cpu().numpy()
         frames, _, d, infos = races.step(act)
+        rest(t0, a.duty)
         for i in np.flatnonzero(d & ~done):
             results[i] = infos[i]["episode"]
             done[i] = True

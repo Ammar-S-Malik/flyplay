@@ -13,7 +13,11 @@ Fresh start (2026-12-11).
   ([python/flybrain](python/flybrain): FlyWire 783, Shiu et al.'s LIF on the GPU, both eyes mapped through FlyWire's
   column map) drives SuperTuxKart through DNa02 with no training. FlyWire's wiring carries visual input to DNa02
   where shuffled wiring mostly doesn't. But the left DNa02 saturates whatever the eyes see, and the index has no
-  relation to the road. Steering by it does worse than driving straight. Next: phase 2, a trained encoder and readout.
+  relation to the road. Steering by it does worse than driving straight.
+- **Phase 2 done, negative** ([docs/phase2.md](docs/phase2.md)): a PPO-trained readout over all descending
+  neurons drives about 1.2 laps of lighthouse in 180 s (shuffled-wiring control: 1.0). The same training on raw
+  pixels drives 2.6 to 3 laps. The brain's output carries too little about the road, and FlyWire's wiring isn't
+  clearly better than shuffled. Next: feed the readout more of the brain, or tune the encoder by evolution.
 - [legacy/stk-flyvis](legacy/stk-flyvis) is the working SuperTuxKart fly from v1: a flyvis optic lobe with a
   DAgger-trained readout that drives laps on its training tracks. It has the reusable game bridge (pystk2 setup,
   a centre-line expert that labels any state, exact high-detail replays for video).

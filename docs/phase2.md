@@ -122,3 +122,32 @@ visual projection neurons spike at all, and the ones that do don't follow the ro
 So a bigger readout cannot help at this input: there is nothing downstream to read. The next test is the input:
 drive the eyes harder or from the photoreceptors, and check, using the same probes, whether visual projection
 neurons start carrying the road before training anything on them.
+
+## Follow-up: stronger eye input (2026-12-12)
+
+The same single-neuron probes, at several eye inputs ([scripts/probe-sweep.sh](../scripts/probe-sweep.sh)): one
+episode of 4 races of 600 decisions per setting, so each R² rests on 4 held-out races. Held-out R² for the expert's
+steering (results/probe/sweep):
+
+| Input | Rate (Hz) | Pixels | FlyWire VPN | FlyWire DN | FlyWire all | Shuffled VPN | Shuffled DN | Shuffled all |
+|---|---|---|---|---|---|---|---|---|
+| T4/T5 | 20 | 0.13 | −0.007 | −0.010 | −0.018 | −0.001 | −0.004 | −0.011 |
+| T4/T5 | 50 | 0.13 | **0.049** | **0.032** | **0.042** | −0.001 | 0.002 | 0.001 |
+| T4/T5 | 100 | 0.13 | 0.027 | 0.004 | 0.024 | −0.003 | −0.003 | −0.005 |
+| Lamina | 100 | 0.13 | 0.003 | −0.010 | −0.015 | | | |
+| Photoreceptors | 150 | 0.13 | 0.013 | 0.003 | 0.013 | | | |
+| Photoreceptors | 300 | 0.13 | 0.019 | 0.007 | 0.019 | 0.006 | 0.012 | 0.018 |
+| T4/T5, new races | 50 | 0.11 | 0.011 | −0.004 | −0.000 | −0.003 | −0.001 | 0.001 |
+
+VPN = visual projection neurons, DN = descending neurons, all = every neuron outside the optic lobe and the
+sensory neurons.
+
+Stronger input gets a little of the road out of the optic lobe in FlyWire and not in the shuffled control. At
+T4/T5 50 Hz FlyWire's visual projection neurons reached R² 0.05 (r 0.22) where shuffled wiring stayed at 0. But
+the repeat on new races mostly lost it (VPN 0.011, descending neurons 0), and at best it is a third of what the
+pixels give. No setting gives the readout anything close to the pixels' information.
+
+So in this model the bottleneck is the step from the optic lobe to the central brain: the eye encoding drives
+the optic lobe's columns, but almost nothing about where the road is reaches the visual projection neurons. The
+next test, by the same logic as feeding T4/T5 directly, is to put the view into the visual projection neurons
+themselves (LC, LPLC and LLPC types, by their position in the eye) and probe the central brain again.

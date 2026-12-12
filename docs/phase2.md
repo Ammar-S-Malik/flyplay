@@ -82,7 +82,7 @@ and has the most rescues (about 6 per race against about 4).
 
 ## Next
 
-Options, roughly in order of cost:
+Options, roughly in order of cost (the first was tried next; see the follow-up below):
 1. **Feed the readout more of the brain:** central-complex or lateral-accessory-lobe neurons upstream of the
    descending neurons, or a longer brain window per decision.
 2. **Train the encoder by evolution strategies** (a few parameters: input rates and gains per eye), so the
@@ -90,3 +90,35 @@ Options, roughly in order of cost:
 3. **Retune the input.** Lower the rates to stay out of saturation, and remove the left bias at its source.
 
 Each needs the shuffled control run the same way before anything is claimed for FlyWire.
+
+## Follow-up: reading more of the brain (2026-12-12)
+
+Before training a readout on more neurons, linear probes tested whether any neurons carry the information a
+driver needs. [probe_record.py](../python/flybrain/probe_record.py) records the whole brain, with the same eyes
+and 20 ms window, while the centre-line expert drives lighthouse. 12 races of 600 decisions, with about a
+quarter of the decisions spent in held random actions, so the kart is also seen off the centre line. Ridge
+regressions then predict the expert's steering, scored on held-out races
+([probe_fit.py](../python/flybrain/probe_fit.py) for rates pooled by type and side,
+[probe_single.py](../python/flybrain/probe_single.py) for single neurons). Both use the 20 ms counts plus slow
+averages of them.
+
+Held-out R² for the expert's steering (results/probe):
+
+| Features | FlyWire | Shuffled (×2) |
+|---|---|---|
+| Pixels (384, the phase 2 baseline's input) | 0.155 | 0.152 |
+| Descending neurons, single (608 / 928 that spike) | −0.003 | −0.001 |
+| Neurons with ≥20 synapses onto descending neurons, single | −0.007 | −0.006 |
+| Visual projection neurons, single (372 / 5,251 that spike) | −0.004 | −0.004 |
+| Central brain, single (12,422 / 19,523) | −0.008 | −0.013 |
+| Every neuron outside the optic lobe and sensory neurons | −0.008 | −0.016 |
+| Optic lobe pooled by type and side | −0.005 | 0.002 |
+
+Even the pixels predict the expert only weakly (it mostly steers at full lock), but no set of brain neurons
+predicts it at all, in either wiring. The eyes do work: the T4 and T5 rates follow the motion on their own side
+(r ≈ 0.65 to 0.69). The signal stops at the optic lobe's output. At this input only 372 of FlyWire's 7,684
+visual projection neurons spike at all, and the ones that do don't follow the road.
+
+So a bigger readout cannot help at this input: there is nothing downstream to read. The next test is the input:
+drive the eyes harder or from the photoreceptors, and check, using the same probes, whether visual projection
+neurons start carrying the road before training anything on them.

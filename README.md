@@ -7,8 +7,13 @@ controls, trained by reinforcement learning. The plan is [docs/plan.md](docs/pla
 
 ## Status
 
-Fresh start (2026-12-11). Nothing of the new plan is built yet.
+Fresh start (2026-12-11).
 
+- **Phase 1 done, negative** ([docs/phase1.md](docs/phase1.md)): the whole-brain spiking model
+  ([python/flybrain](python/flybrain): FlyWire 783, Shiu et al.'s LIF on the GPU, both eyes mapped through FlyWire's
+  column map) drives SuperTuxKart through DNa02 with no training. FlyWire's wiring carries visual input to DNa02
+  where shuffled wiring mostly doesn't. But the left DNa02 saturates whatever the eyes see, and the index has no
+  relation to the road. Steering by it does worse than driving straight. Next: phase 2, a trained encoder and readout.
 - [legacy/stk-flyvis](legacy/stk-flyvis) is the working SuperTuxKart fly from v1: a flyvis optic lobe with a
   DAgger-trained readout that drives laps on its training tracks. It has the reusable game bridge (pystk2 setup,
   a centre-line expert that labels any state, exact high-detail replays for video).

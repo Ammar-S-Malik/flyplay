@@ -80,7 +80,7 @@ def main() -> None:
     dn_idx = torch.tensor(np.concatenate(ro.idx), device=dev)
     dn_group = torch.tensor(np.concatenate([[k] * len(ix) for k, ix in enumerate(ro.idx)]), device=dev)
     dn_size = np.array([len(ix) for ix in ro.idx], np.float32)
-    gen = torch.Generator(device=dev).manual_seed(a.seed)
+    torch.manual_seed(a.seed)
 
     pystk2 = game.load()
     pystk2.set_log_level(pystk2.LogLevel.error)
@@ -123,7 +123,7 @@ def main() -> None:
                 img = np.full_like(img, 0.5)
             if rec is not None:
                 frames.append(np.rint(img * 255).astype(np.uint8))
-            counts = brain.run(eyes.rates(torch.tensor(img[None], dtype=torch.float32, device=dev)), steps, gen)
+            counts = brain.run(eyes.rates(torch.tensor(img[None], dtype=torch.float32, device=dev)), steps)
             c = torch.zeros(len(names), device=dev).index_add_(0, dn_group, counts[dn_idx, 0]).cpu().numpy()
             dn[t] = c * 1000.0 / a.window_ms / dn_size
             ema = c if ema is None else a.smooth * ema + (1 - a.smooth) * c

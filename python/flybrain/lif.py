@@ -31,52 +31,87 @@ class Params:
 
 
 class Brain:
-    def __init__(self, w: torch.Tensor, batch: int, p: Params = Params()):
-        """`w`: post x pre CSR, signed synapse counts times p.w_syn (Connectome.matrix(p.w_syn, ...))."""
+    def __init__(self, w: torch.Tensor, batch: int, p: Params = Params(), graphs: bool = True):
+        """`w`: post x pre CSR, signed synapse counts times p.w_syn (Connectome.matrix(p.w_syn, ...)).
+
+        With `graphs` (CUDA only), each of the `delay` step kinds (one per ring-buffer slot) is captured
+        once as a CUDA graph and replayed: about twice as fast for one brain. All state lives in fixed
+        tensors, updated in place. Poisson input draws from the default CUDA generator
+        (torch.manual_seed seeds it)."""
         self.w, self.p, self.b = w, p, batch
         self.n = w.shape[0]
         self.dev = w.device
         self.delay = round(p.t_dly / p.dt)
         self.rfc = round(p.t_rfc / p.dt)
+        z = lambda: torch.zeros(self.n, self.b, device=self.dev)  # noqa: E731
+        self.v, self.g, self.ref, self.count, self.prob = z(), z(), z(), z(), z()
+        # Ring buffer: slot t % delay holds the spikes of step t - delay until step t overwrites it.
+        self.buf = torch.zeros(self.delay, self.n, self.b, device=self.dev)
+        self.t = 0
+        self.graphs = None
+        if graphs and self.dev.type == "cuda":
+            self.reset()
+            side = torch.cuda.Stream()
+            side.wait_stream(torch.cuda.current_stream())
+            with torch.cuda.stream(side):
+                for k in range(self.delay):  # warm up cuSPARSE and the allocator outside capture
+                    self._step(k)
+            torch.cuda.current_stream().wait_stream(side)
+            self.graphs = []
+            for k in range(self.delay):
+                gr = torch.cuda.CUDAGraph()
+                with torch.cuda.graph(gr):
+                    self._step(k)
+                self.graphs.append(gr)
         self.reset()
 
     def reset(self) -> None:
-        z = lambda: torch.zeros(self.n, self.b, device=self.dev)  # noqa: E731
-        self.v = z() + self.p.v_0
-        self.g = z()
-        self.ref = torch.zeros(self.n, self.b, dtype=torch.int16, device=self.dev)
-        # Ring buffer of the last `delay` steps' spikes: slot t % delay holds the spikes of step t - delay.
-        self.buf = torch.zeros(self.delay, self.n, self.b, device=self.dev)
+        """Every brain back to rest: no spikes in flight, no input."""
+        self.v.fill_(self.p.v_0)
+        for x in (self.g, self.ref, self.count, self.prob, self.buf):
+            x.zero_()
         self.t = 0
 
-    @torch.no_grad()
-    def run(self, rate_hz: torch.Tensor | None, steps: int, generator: torch.Generator | None = None) -> torch.Tensor:
-        """Advance `steps` steps with Poisson input at `rate_hz` (n x b, or None for none); return spike counts (n x b)."""
+    def reset_columns(self, cols) -> None:
+        """Only these brains (batch columns) back to rest."""
+        self.v[:, cols] = self.p.v_0
+        self.g[:, cols] = 0
+        self.ref[:, cols] = 0
+        self.buf[:, :, cols] = 0
+
+    def _step(self, slot: int) -> None:
         p = self.p
-        count = torch.zeros(self.n, self.b, device=self.dev)
-        prob = None if rate_hz is None else (rate_hz * (p.dt * 1e-3)).clamp(0, 1)
-        kick = p.f_poi * p.w_syn
-        a_m, a_g = p.dt / p.t_mbr, p.dt / p.tau
+        syn = torch.sparse.mm(self.w, self.buf[slot])
+        free = self.ref <= 0
+        # Input lands in g even during the refractory period (Brian2's on_pre); only the decay and
+        # integration stop.
+        self.g.add_(syn)
+        self.g.add_((torch.rand_like(self.prob) < self.prob).float().mul_(p.f_poi * p.w_syn))
+        v = self.v + (p.dt / p.t_mbr) * (p.v_0 - self.v + self.g)
+        g = self.g * (1 - p.dt / p.tau)
+        self.v.copy_(torch.where(free, v, self.v))
+        self.g.copy_(torch.where(free, g, self.g))
+        spk = self.v > p.v_th
+        self.v.masked_fill_(spk, p.v_rst)
+        self.g.masked_fill_(spk, 0.0)
+        self.ref.sub_(1).clamp_(min=0).masked_fill_(spk, float(self.rfc))
+        s = spk.float()
+        self.buf[slot].copy_(s)
+        self.count.add_(s)
+
+    @torch.no_grad()
+    def run(self, rate_hz: torch.Tensor | None, steps: int) -> torch.Tensor:
+        """Advance `steps` steps with Poisson input at `rate_hz` (n x b, or None for none); return spike counts (n x b)."""
+        if rate_hz is None:
+            self.prob.zero_()
+        else:
+            torch.clamp(rate_hz * (self.p.dt * 1e-3), 0, 1, out=self.prob)
+        self.count.zero_()
         for _ in range(steps):
             slot = self.t % self.delay
-            arriving = self.buf[slot]
-            syn = torch.sparse.mm(self.w, arriving)
-            free = self.ref <= 0
-            # Input lands in g even during the refractory period (Brian2's on_pre); only the decay
-            # and integration stop.
-            self.g = self.g + syn
-            if prob is not None:
-                self.g = self.g + kick * (torch.rand(prob.shape, device=self.dev, generator=generator) < prob)
-            v = self.v + a_m * (p.v_0 - self.v + self.g)
-            g = self.g - a_g * self.g
-            self.v = torch.where(free, v, self.v)
-            self.g = torch.where(free, g, self.g)
-            spk = self.v > p.v_th
-            self.v = torch.where(spk, torch.full_like(self.v, p.v_rst), self.v)
-            self.g = torch.where(spk, torch.zeros_like(self.g), self.g)
-            self.ref = torch.where(spk, torch.full_like(self.ref, self.rfc), self.ref - free.logical_not().to(torch.int16))
-            s = spk.float()
-            self.buf[slot] = s
-            count += s
+            if self.graphs is not None:
+                self.graphs[slot].replay()
+            else:
+                self._step(slot)
             self.t += 1
-        return count
+        return self.count.clone()

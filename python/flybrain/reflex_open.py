@@ -58,6 +58,8 @@ def main() -> None:
     p.add_argument("--out", required=True)
     p.add_argument("--inputs", default="photoreceptors,lamina,t4t5")
     p.add_argument("--shuffles", type=int, default=3)
+    p.add_argument("--wirings", help="comma-separated wirings to run instead (flywire, shuffle<k>)")
+    p.add_argument("--gains", default="1", help="comma-separated synaptic gains: each multiplies every weight")
     p.add_argument("--warm", type=float, default=100.0)
     p.add_argument("--ms", type=float, default=1000.0)
     p.add_argument("--frame-ms", type=float, default=10.0, help="stimulus update interval")
@@ -72,26 +74,29 @@ def main() -> None:
     prm = lif.Params()
     ro = Readout(real)
     rows = []
-    wirings = [("flywire", real)] + [(f"shuffle{s}", real.shuffled(1000 + s)) for s in range(a.shuffles)]
+    names = a.wirings.split(",") if a.wirings else ["flywire"] + [f"shuffle{s}" for s in range(a.shuffles)]
+    wirings = [(f"{w}" + (f"x{gain:g}" if gain != 1 else ""), w, gain)
+               for w in names for gain in (float(g) for g in a.gains.split(","))]
     per = round(a.frame_ms / prm.dt)
-    for wname, conn in wirings:
+    for wname, w, gain in wirings:
+        conn = real if w == "flywire" else real.shuffled(1000 + int(w.removeprefix("shuffle")))
         rates = [float(v) for v in a.max_rates.split(",")]
         combos = [(r, s) for r in rates for s in STIMULI]
-        brain = lif.Brain(conn.matrix(prm.w_syn, dev), len(combos), prm)
+        brain = lif.Brain(conn.matrix(prm.w_syn * gain, dev), len(combos), prm)
         scale = torch.tensor([r for r, _ in combos], device=dev)
         for inp in a.inputs.split(","):
             t0 = time.time()
-            gen = torch.Generator(device=dev).manual_seed(a.seed)
+            torch.manual_seed(a.seed)
             eyes = Eyes(real, inp, (W, H), 1.0, device=dev)
             brain.reset()
             eyes.reset()
             blank = torch.tensor(np.stack([frame("blank", 0)] * len(combos)), device=dev)
             for _ in range(round(a.warm / a.frame_ms)):
-                brain.run(eyes.rates(blank) * scale, per, gen)
+                brain.run(eyes.rates(blank) * scale, per)
             counts = torch.zeros(real.n, len(combos), device=dev)
             for k in range(round(a.ms / a.frame_ms)):
                 imgs = torch.tensor(np.stack([frame(s, k * a.frame_ms) for _, s in combos]), device=dev)
-                counts += brain.run(eyes.rates(imgs) * scale, per, gen)
+                counts += brain.run(eyes.rates(imgs) * scale, per)
             r = ro.rates(counts, a.ms)
             si, sg = steer_index(r), steer_index(r, "DNg13")
             active = (counts > 0).float().mean(0).cpu().numpy()

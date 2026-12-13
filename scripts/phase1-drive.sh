@@ -14,7 +14,7 @@ DEC=${DEC:-600}
 mkdir -p "$OUT"
 run() {  # name, extra args
   local name=$1; shift
-  $PY python/flybrain/reflex_drive.py --episodes "$EPISODES" --decisions "$DEC" --inputs "$INPUTS" \
+  $PY python/flybrain/phase1/reflex_drive.py --episodes "$EPISODES" --decisions "$DEC" --inputs "$INPUTS" \
       --max-rate "$MAXRATE" --out "$OUT/$name" "$@" > "$OUT/$name.log" 2>&1
   grep -E "seed|Error" "$OUT/$name.log"
 }
@@ -30,4 +30,4 @@ conditions=(
   "straight --policy straight"
   "expert --policy expert"
 )
-printf '%s\n' "${conditions[@]}" | legacy/stk-flyvis/scripts/gentle.sh xargs -P "$PAR" -I{} bash -c 'run {}'
+printf '%s\n' "${conditions[@]}" | scripts/gentle.sh xargs -P "$PAR" -I{} bash -c 'run {}'

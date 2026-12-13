@@ -5,7 +5,7 @@ and the sensory neurons. Features per neuron: the count in the decision's 20 ms 
 averages of it (0.7 and 0.95 per decision). Kernel ridge regression, built over column chunks to keep memory low,
 scored on held-out races (4 folds by race). Neurons that never spike are dropped.
 
-    python python/flybrain/probe_single.py results/probe/flywire results/probe/shuffle0
+    python python/flybrain/probes/probe_single.py results/probe/flywire results/probe/shuffle0
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ os.environ.setdefault("OMP_NUM_THREADS", "6")
 os.environ.setdefault("MKL_NUM_THREADS", "6")
 import numpy as np  # noqa: E402
 
-sys.path.insert(0, os.path.dirname(__file__))
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import connectome  # noqa: E402
 
 ALPHAS = [1e1, 1e2, 1e3, 1e4, 1e5, 1e6]

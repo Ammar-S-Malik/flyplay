@@ -5,7 +5,7 @@ races (4 folds by race), R^2 and correlation. Feature sets: the pixel baseline, 
 phase 2 readout used, the neurons that synapse onto them, and each super class. The ridge penalty is chosen
 per set from a grid by the same cross-validation.
 
-    python python/flybrain/probe_fit.py results/probe/flywire results/probe/shuffle0
+    python python/flybrain/probes/probe_fit.py results/probe/flywire results/probe/shuffle0
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ os.environ.setdefault("OMP_NUM_THREADS", "6")
 os.environ.setdefault("MKL_NUM_THREADS", "6")
 import numpy as np  # noqa: E402
 
-sys.path.insert(0, os.path.dirname(__file__))
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import connectome  # noqa: E402
 
 ALPHAS = [1e0, 1e1, 1e2, 1e3, 1e4, 1e5]

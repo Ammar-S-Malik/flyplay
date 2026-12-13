@@ -13,7 +13,7 @@ ceiling). --wiring shuffle<k> swaps in the control connectome. Under any policy 
 so every decision logs DNa02's index next to the expert's steering label for that state: whether the
 reflex points the way a good driver would turn.
 
-  data/flyvis-env/Scripts/python.exe -I python/flybrain/reflex_drive.py --episodes lighthouse:900001 \
+  data/flyvis-env/Scripts/python.exe -I python/flybrain/phase1/reflex_drive.py --episodes lighthouse:900001 \
       --policy brain --sign 1 --out results/phase1/drive/flywire+
 
 Output: one npz per episode (per-decision log) and a line per episode in OUT/episodes.csv.
@@ -30,7 +30,7 @@ import time
 import numpy as np
 import torch
 
-HERE = os.path.dirname(__file__)
+HERE = os.path.join(os.path.dirname(__file__), "..")
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, "..", "..", "legacy", "stk-flyvis", "python", "stk"))
 import connectome  # noqa: E402

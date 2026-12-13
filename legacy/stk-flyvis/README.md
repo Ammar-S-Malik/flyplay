@@ -27,7 +27,7 @@ note) is on the `archive/flyplay-v1` branch and the `flyplay-v1` tag.
 | `scripts/fv-dagger.sh` | The DAgger loop (`TRACKS`, `ROUNDS`, `PER`, `PAR`, `EYE`, `EXTRA`, `SEED0`, `OUT`) |
 | `scripts/fv-pixels.sh` | The raw-pixel control |
 | `scripts/fv-rescore.sh` | Score readouts on fixed races: training tracks, blind, held-out |
-| `scripts/gentle.sh` | Runs a command at below-normal priority (`GENTLE_PRIORITY`) |
+| [`scripts/gentle.sh`](../../scripts/gentle.sh) (repo root) | Runs a command at below-normal priority (`GENTLE_PRIORITY`) |
 
 ## Setup (Windows, this PC)
 

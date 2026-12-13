@@ -2,7 +2,7 @@
 # The control for the flyvis laps: the same DAgger, but the readout sees the grey frame itself
 # (fv_drive.py --eye pixels) instead of flyvis's cells. Round 0 fits on expert drives with steering
 # noise on the same three tracks (16 per track, 30 s each, matching the flyvis run's expert data).
-# Runs from the repo root. Run through legacy/stk-flyvis/scripts/gentle.sh.
+# Runs from the repo root. Run through scripts/gentle.sh.
 cd "$(dirname "$0")/../../.."
 set -e
 export FLYVIS_ROOT_DIR="$PWD/data/flyvis"

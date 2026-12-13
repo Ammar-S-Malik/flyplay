@@ -8,7 +8,7 @@
 # Round 0 fits on the 50 fps expert recording (legacy/stk-flyvis/scripts/flyvis.sh). Each later round drives the
 # last readout on fresh seeds, labels every visited state with the expert, and refits on everything.
 # The best readout by its rollouts' distance is then scored on fresh seeds for 90 s races, and blind.
-# Runs from the repo root. Run through legacy/stk-flyvis/scripts/gentle.sh.
+# Runs from the repo root. Run through scripts/gentle.sh.
 cd "$(dirname "$0")/../../.."
 set -e
 export FLYVIS_ROOT_DIR="$PWD/data/flyvis"

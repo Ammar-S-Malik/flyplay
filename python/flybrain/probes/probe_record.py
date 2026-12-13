@@ -7,7 +7,7 @@ every neuron's rate pooled by (type, side) (about 17,400 groups), the spike coun
 outside the optic lobe and the sensory neurons (about 44,000, as uint8), the pooled view and its change (the pixel
 features), and the expert's steering for that state.
 
-    python python/flybrain/probe_record.py --wiring flywire --out results/probe/flywire
+    python python/flybrain/probes/probe_record.py --wiring flywire --out results/probe/flywire
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ import time
 import numpy as np
 import torch
 
-sys.path.insert(0, os.path.dirname(__file__))
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import connectome  # noqa: E402
 import lif  # noqa: E402
 from eyes import Eyes  # noqa: E402

@@ -19,8 +19,8 @@ All in [python/flybrain](../python/flybrain), running in `data/flyvis-env`:
 | `lif.py` | Shiu et al.'s LIF model (their parameters, 0.1 ms Euler steps, 1.8 ms synaptic delay, Poisson input), batched on the GPU with a CSR matrix. About 0.4 ms per step for one brain, 0.15 ms per brain in a batch of 8, on the RTX 5060. |
 | `eyes.py` | Puts the frame on the two eyes. The left half goes to the left eye and the right half to the right eye, through FlyWire's column map (about 790 columns per eye). Each input neuron fires at `max_rate × clip(4·edge + 4·change)` from its column's Sobel edge strength and frame-to-frame change. The input populations are photoreceptors (R1-6, R7, R8), lamina (L1, L2) or T4/T5 directly. Which way each eye's column lattice faces isn't in the tables; the left/right tests don't depend on it. |
 | `readout.py` | Rates of DNa02, DNg13, DNa01, DNg02, DNg100 and MDN by side. The steering index is (R − L)/(R + L) over DNa02. |
-| `reflex_open.py`, `analyze_open.py` | Synthetic stimuli: stripes, static or drifting, on one eye or both. Runs FlyWire and 3 shuffled wirings across input rates. |
-| `reflex_drive.py`, `analyze_drive.py`, [scripts/phase1-drive.sh](../scripts/phase1-drive.sh) | SuperTuxKart closed loop. Each 0.1 s game step gets 20 ms of brain time. Steering = sign × the smoothed DNa02 index, at full throttle. The brain runs under every policy, so the expert's own drive doubles as the in-game open-loop test. |
+| `phase1/reflex_open.py`, `phase1/analyze_open.py` | Synthetic stimuli: stripes, static or drifting, on one eye or both. Runs FlyWire and 3 shuffled wirings across input rates. |
+| `phase1/reflex_drive.py`, `phase1/analyze_drive.py`, [scripts/phase1-drive.sh](../scripts/phase1-drive.sh) | SuperTuxKart closed loop. Each 0.1 s game step gets 20 ms of brain time. Steering = sign × the smoothed DNa02 index, at full throttle. The brain runs under every policy, so the expert's own drive doubles as the in-game open-loop test. |
 
 ## Open loop: stripes on one eye
 
@@ -80,9 +80,9 @@ driving: −0.03 to 0.13.
 
 ```bash
 PY="data/flyvis-env/Scripts/python.exe -I -W ignore"
-$PY python/flybrain/reflex_open.py --out results/phase1/sweep --ms 500 --max-rates 2,5,10,20,40,80,150
-$PY python/flybrain/analyze_open.py results/phase1/sweep/open.csv
+$PY python/flybrain/phase1/reflex_open.py --out results/phase1/sweep --ms 500 --max-rates 2,5,10,20,40,80,150
+$PY python/flybrain/phase1/analyze_open.py results/phase1/sweep/open.csv
 INPUTS=t4t5 MAXRATE=20 OUT=results/phase1/drive-t4t5-20 scripts/phase1-drive.sh
 INPUTS=photoreceptors MAXRATE=150 OUT=results/phase1/drive-photo-150 scripts/phase1-drive.sh
-$PY python/flybrain/analyze_drive.py results/phase1/drive-t4t5-20 results/phase1/drive-photo-150
+$PY python/flybrain/phase1/analyze_drive.py results/phase1/drive-t4t5-20 results/phase1/drive-photo-150
 ```

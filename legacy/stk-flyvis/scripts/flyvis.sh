@@ -3,7 +3,7 @@
 #   record: the centre-line expert on ten training and four held-out tracks, a grey frame every 0.02 s
 #           (python/stk/record.py --sub 5), merged into results/stk-fv/rec
 #   eye:    flyvis features of every recorded frame, two eyes (python/stk/flyvis_eye.py, GPU)
-# Runs from the repo root in data/flyvis-env. Run through legacy/stk-flyvis/scripts/gentle.sh.
+# Runs from the repo root in data/flyvis-env. Run through scripts/gentle.sh.
 cd "$(dirname "$0")/../../.."
 set -e
 R=results/stk-fv; mkdir -p $R/rec-parts

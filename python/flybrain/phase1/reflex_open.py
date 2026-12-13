@@ -11,7 +11,7 @@ and --shuffles controls with the same edges' postsynaptic ends permuted), it wri
 descending group's rate per stimulus to --out/open.csv. Each of --max-rates (the input ceiling, Hz)
 runs as extra batch columns, to find the range where the descending neurons respond without saturating.
 
-  data/flyvis-env/Scripts/python.exe -I python/flybrain/reflex_open.py --out results/phase1
+  data/flyvis-env/Scripts/python.exe -I python/flybrain/phase1/reflex_open.py --out results/phase1
 """
 
 from __future__ import annotations
@@ -25,7 +25,7 @@ import numpy as np
 import pandas as pd
 import torch
 
-sys.path.insert(0, os.path.dirname(__file__))
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import connectome  # noqa: E402
 import lif  # noqa: E402
 from eyes import INPUT_SETS, Eyes  # noqa: E402

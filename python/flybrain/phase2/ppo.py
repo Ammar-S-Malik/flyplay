@@ -14,7 +14,7 @@ PPO (Schulman et al. 2017) with GAE: --rollout decisions per race per update, --
 minibatches of --minibatch. Every update appends a row to OUT/train.csv; finished races go to
 OUT/episodes.csv; OUT/readout.pt holds the latest readout and its normaliser.
 
-  data/flyvis-env/Scripts/python.exe -I -W ignore python/flybrain/ppo.py --out results/phase2/flywire
+  data/flyvis-env/Scripts/python.exe -I -W ignore python/flybrain/phase2/ppo.py --out results/phase2/flywire
 
 Evaluate (greedy actions, fresh seeds, until --laps laps or --decisions decisions):
   ... ppo.py --eval results/phase2/flywire/readout.pt --races 4 --out results/phase2/flywire/eval
@@ -33,7 +33,7 @@ import numpy as np
 import torch
 import torch.nn as nn
 
-sys.path.insert(0, os.path.dirname(__file__))
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import connectome  # noqa: E402
 import lif  # noqa: E402
 from eyes import Eyes  # noqa: E402

@@ -8,7 +8,7 @@
 set -u
 cd "$(dirname "$0")/.."
 PY="data/flyvis-env/Scripts/python.exe -I -W ignore"
-G=legacy/stk-flyvis/scripts/gentle.sh
+G=scripts/gentle.sh
 BRAIN="--races 8"
 if [ "${LIGHT:-0}" = 1 ]; then
   BRAIN="--races 4 --rollout 256 --duty 0.5"
@@ -24,7 +24,7 @@ train() {  # name, extra args
   [ -f "$R/$name/readout-300.pt" ] && return
   local resume=()
   [ -f "$R/$name/readout.pt" ] && resume=(--resume "$R/$name/readout.pt")
-  $G $PY python/flybrain/ppo.py --out "$R/$name" --updates 300 "${resume[@]}" "$@" >> "$R/$name/train.log" 2>&1
+  $G $PY python/flybrain/phase2/ppo.py --out "$R/$name" --updates 300 "${resume[@]}" "$@" >> "$R/$name/train.log" 2>&1
 }
 train flywire $BRAIN
 train pixels --wiring none --races 4 --rollout 256 --gpu-share 0.1
@@ -32,6 +32,6 @@ train pixels --wiring none --races 4 --rollout 256 --gpu-share 0.1
 # as FlyWire's at this input (results/phase2/calib).
 train shuffle0x2 --wiring shuffle0 --gain 2 $BRAIN
 for name in flywire shuffle0x2 pixels; do
-  $G $PY python/flybrain/ppo.py --eval "$R/$name/readout-300.pt" --races 4 --decisions 1800 \
+  $G $PY python/flybrain/phase2/ppo.py --eval "$R/$name/readout-300.pt" --races 4 --decisions 1800 \
       --out "$R/$name/eval-300" --gpu-share 0.3 ${LIGHT:+--duty 0.5} 2>&1 | grep -E "seed|Traceback"
 done

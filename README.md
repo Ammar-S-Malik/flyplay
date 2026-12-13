@@ -14,7 +14,9 @@ optic lobe but stops there. No neurons in the central brain or among the descend
 input tried. The same training on raw pixels drives three laps. The project stopped at that point (2026-12-12).
 
 **Next: a flapping game.** The same frozen brain moves to a one-button game in the Flappy Bird genre, where the
-only thing that matters is whether the next gap is above or below the fly. See [the plan](docs/flap-plan.md).
+only thing that matters is whether the next gap is above or below the fly. The goal is to beat
+[FlappyFly](https://github.com/baltap/FlappyFly)'s average of 36.6 pipes per life on the same rules. See
+[the plan](docs/flap-plan.md).
 
 ## Contents
 

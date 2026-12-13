@@ -192,3 +192,33 @@ every score is on lives the probe never saw. R² of 1 is perfect, 0 is no better
    `shuffle0_photoreceptors.pt`.
 
 Cost: development 75 + 47 minutes; recordings about 25 minutes per brain; probes a few minutes.
+
+## Step C: trained readouts (in progress, 2026-12-13)
+
+[train.py](../python/flybrain/flap/train.py) trains one readout and evaluates it on FlappyFly's protocol;
+[scripts/flap_c.sh](../scripts/flap_c.sh) runs both for one configuration.
+
+- **Learner:** a linear Q over 64 whitened principal components of the readout, times 6 bins of the time since
+  the last flap (FlappyFly's set-up). SARSA(λ 0.8, γ 0.94) online in 8 to 16 games at once, plus replay from a
+  30,000-transition memory. Reward +1 per pillar, −1 per crash, plus potential-based shaping from the gap offset.
+  Easy gaps (shift ±30) until the last 20 lives average 20 pillars, then the training setting.
+- **Recipe search on pixels** (no brain, minutes per run):
+  - The learning rate matters. At 0.05 the fly is stuck near 3 pillars after 600 lives; 1 works; 5 diverges.
+  - Exploration has to fall to zero. The fly took off only once ε neared 0, since random flaps near a pillar
+    end lives.
+  - Heavy replay (512 per decision), 16 components, and least-squares policy iteration were no better.
+- **Brain time step:** 0.25 and 0.5 ms double or triple every class's firing compared with 0.1 ms
+  ([dt_check.py](../python/flybrain/flap/dt_check.py)), so brain readouts stay at 0.1 ms. 16 brains take about
+  1 s per 40 ms decision.
+
+### C1. The pixels ceiling and the blind floor
+
+| Readout | Lives | Training layouts (mean / median / at cap) | Unseen | Original | Blind |
+| --- | --- | --- | --- | --- | --- |
+| FlappyFly, shipped (lamina PCs) | about 300 | 36.6 / 33 / 1 | 34.8 / 27 | 0.5 | 0 |
+| Pixels, seed 0 (learning rate 1) | 600 | **79.0 / 79 / 30** | **79.0** | 0.17 | 0 |
+| Blind (time since flap only) | 1,500 | 0 | | | |
+
+The learner can fly the game perfectly from what the eye sees: all 30 lives reach the 120 s cap on training
+layouts and on layouts it never saw. With its senses zeroed, it scores 0, so it flies by sight, not by rhythm.
+It doesn't transfer to the original setting's 100 px gaps (0.17 against FlappyFly's 0.5), which it never trained on.

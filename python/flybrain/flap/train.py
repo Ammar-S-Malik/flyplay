@@ -127,8 +127,9 @@ class Features:
         k = min(k, Z.shape[1], Z.shape[0] - 1)
         if k == 0:
             return {"mu": mu, "sd": sd, "P": torch.zeros(X.shape[1], 0, device=X.device), "k": 0}
-        U, S, Vh = torch.linalg.svd(Z, full_matrices=False)
-        P = Vh[:k].T / (S[:k] / (Z.shape[0] - 1) ** 0.5)[None]
+        U, S, Vh = torch.linalg.svd(Z.cpu(), full_matrices=False)  # on the CPU: the eye readout is 8,000 wide
+        S, Vh = S.to(X.device), Vh[:k].to(X.device)
+        P = Vh.T / (S[:k] / (Z.shape[0] - 1) ** 0.5)[None]
         ev = (S ** 2) / (S ** 2).sum()
         return {"mu": mu, "sd": sd, "P": P, "k": k, "explained": float(ev[:k].sum())}
 
@@ -359,6 +360,8 @@ def main() -> None:
     p.add_argument("--warm", type=float, default=2.0)
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--gpu-share", type=float, default=0.3)
+    p.add_argument("--resume", action="store_true",
+                   help="carry on from OUT/readout.pt and OUT/lives.csv (the replay memory starts empty)")
     a = p.parse_args()
     os.makedirs(a.out, exist_ok=True)
     dev = "cuda"
@@ -406,14 +409,25 @@ def main() -> None:
         return
 
     senses = Senses(a, a.batch, dev)
-    st = calibrate(a, senses, a.batch, dev) if a.readout != "blind" else Features.fit(torch.zeros(10, 0, device=dev), 0)
+    ck, kept, seed_next = None, [], TRAIN_SEED0
+    if a.resume:
+        ck = torch.load(os.path.join(a.out, "readout.pt"), weights_only=False)
+        with open(os.path.join(a.out, "lives.csv"), newline="") as f:
+            kept = list(csv.reader(f))[1:][:ck["lives"]]
+        assert len(kept) == ck["lives"], f"lives.csv has {len(kept)} rows, the checkpoint {ck['lives']}"
+        seed_next = max([int(r[3]) for r in kept] + [TRAIN_SEED0]) + 1_000  # past any seed already dealt
+        st = {k: (v.to(dev) if torch.is_tensor(v) else v) for k, v in ck["features"].items()}
+        print(f"resuming at life {ck['lives']} ({ck['stage']['name']}), new seeds from {seed_next}", flush=True)
+    else:
+        st = calibrate(a, senses, a.batch, dev) if a.readout != "blind" else Features.fit(torch.zeros(10, 0, device=dev), 0)
     feats = Features(st, a.pcs, a.history, dev)
-    learner = Learner(feats.dim, a, dev)
+    learner = Learner(feats.dim, a, dev, W=ck["W"] if ck else None)
     print(f"{a.readout}: {feats.dim} features, {a.batch} games at once", flush=True)
-    g = Game(a.batch, TRAINING if a.no_curriculum else EASY, device=dev)
-    stage = {"name": "training" if a.no_curriculum else "easy", "at": 0}
+    stage = dict(ck["stage"]) if ck else {"name": "training" if a.no_curriculum else "easy", "at": 0}
+    g = Game(a.batch, TRAINING if stage["name"] == "training" else EASY, device=dev)
 
-    def promote(scores):
+    def promote(_):
+        scores = scores_box
         if stage["name"] == "easy" and len(scores) >= 20 and np.mean(scores[-20:]) >= a.promote:
             stage["name"], stage["at"] = "training", len(scores)
             g.r = TRAINING
@@ -422,10 +436,12 @@ def main() -> None:
     f = open(os.path.join(a.out, "lives.csv"), "w", newline="")
     w = csv.writer(f)
     w.writerow(["life", "score", "decisions", "seed", "stage", "eps", "seconds"])
-    scores_box = []
+    w.writerows(kept)
+    scores_box = [int(r[1]) for r in kept]
+    done0 = len(kept)
 
-    def eps_fn(n_done):
-        return max(0.0, a.eps * (1 - n_done / a.eps_lives))
+    def eps_fn(n_done):  # n_done counts this run's lives; scores_box holds every life
+        return max(0.0, a.eps * (1 - (done0 + n_done) / a.eps_lives))
 
     def save(tag="readout"):
         torch.save({"W": learner.W.cpu(), "features": {k: (v.cpu() if torch.is_tensor(v) else v) for k, v in st.items()},
@@ -433,16 +449,16 @@ def main() -> None:
 
     def log(life, score, dec, seed, el):
         scores_box.append(score)
-        w.writerow([life, score, dec, seed, stage["name"], round(eps_fn(len(scores_box)), 4), round(el, 1)])
+        w.writerow([done0 + life, score, dec, seed, stage["name"], round(eps_fn(len(scores_box) - done0), 4), round(el, 1)])
         if len(scores_box) % 20 == 0:
             f.flush()
             last = scores_box[-20:]
             print(f"life {len(scores_box)} ({el / 60:.1f} min, {stage['name']}): last 20 mean {np.mean(last):.1f}, "
-                  f"best {max(last)}, eps {eps_fn(len(scores_box)):.3f}", flush=True)
+                  f"best {max(last)}, eps {eps_fn(len(scores_box) - done0):.3f}", flush=True)
         if len(scores_box) % 100 == 0:
             save()
 
-    run_lives(a, senses, feats, learner, g, iter(range(TRAIN_SEED0, TRAIN_SEED0 + 10_000_000)), a.lives, eps_fn,
+    run_lives(a, senses, feats, learner, g, iter(range(seed_next, seed_next + 10_000_000)), a.lives - done0, eps_fn,
               True, log=log, gen=gen, promote=promote)
     f.close()
     save()

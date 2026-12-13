@@ -17,7 +17,9 @@ input tried. The same training on raw pixels drives three laps. The project stop
 only thing that matters is whether the next gap is above or below the fly. The goal is to beat
 [FlappyFly](https://github.com/baltap/FlappyFly)'s average of 36.6 pipes per life on the same rules. See
 [the plan](docs/flap-plan.md). Step A is done ([results](docs/flap.md)): the game and eye view are
-ready, and the untrained brain doesn't play (0.03 pillars per life by DNg02 alone).
+ready, and the untrained brain doesn't play (0.03 pillars per life by DNg02 alone). Step B is done too: developing
+the brain (a target firing rate per cell class) carries the gap's height out of the optic lobe, and FlyWire's optic lobe
+outputs keep more of it than shuffled wiring (probe R² 0.60 against 0.40). Next is step C, the trained readouts.
 
 ## Contents
 
@@ -153,7 +155,7 @@ connectome model once its cell parameters are trained.
 | [docs/plan.md](docs/plan.md) | The plan, adapted to SuperTuxKart ([FlyWirePlan.pdf](docs/FlyWirePlan.pdf) is the original) |
 | [docs/flap-plan.md](docs/flap-plan.md) | The next plan: the same brain in a one-button flapping game |
 | [docs/flap.md](docs/flap.md) | The flapping game's results so far |
-| [python/flybrain/flap](python/flybrain/flap) | The flapping game, the eye ray-caster, the viewer and step A's tests |
+| [python/flybrain/flap](python/flybrain/flap) | The flapping game, the eye ray-caster, the viewer, step A's tests and step B's development and probes |
 | [docs/phase1.md](docs/phase1.md), [phase2.md](docs/phase2.md), [probes.md](docs/probes.md) | Full write-ups with every number, method and caveat |
 | [python/flybrain](python/flybrain) | The shared model: `connectome.py`, `lif.py`, `eyes.py`, `readout.py`, `stkenv.py` |
 | [python/flybrain/phase1](python/flybrain/phase1) | `reflex_open.py` and `analyze_open.py` (stripes), `reflex_drive.py` and `analyze_drive.py` (in the game) |

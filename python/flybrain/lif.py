@@ -45,6 +45,9 @@ class Brain:
         self.rfc = round(p.t_rfc / p.dt)
         z = lambda: torch.zeros(self.n, self.b, device=self.dev)  # noqa: E731
         self.v, self.g, self.ref, self.count, self.prob = z(), z(), z(), z(), z()
+        # Per-neuron input gain (n x 1): multiplies all synaptic input a neuron receives. 1 leaves the model as
+        # Shiu et al.'s; develop.py sets it by homeostatic scaling. Change it in place (the CUDA graphs hold it).
+        self.gain = torch.ones(self.n, 1, device=self.dev)
         # Ring buffer: slot t % delay holds the spikes of step t - delay until step t overwrites it.
         self.buf = torch.zeros(self.delay, self.n, self.b, device=self.dev)
         self.t = 0
@@ -85,7 +88,7 @@ class Brain:
         free = self.ref <= 0
         # Input lands in g even during the refractory period (Brian2's on_pre); only the decay and
         # integration stop.
-        self.g.add_(syn)
+        self.g.addcmul_(syn, self.gain)
         self.g.add_((torch.rand_like(self.prob) < self.prob).float().mul_(p.f_poi * p.w_syn))
         v = self.v + (p.dt / p.t_mbr) * (p.v_0 - self.v + self.g)
         g = self.g * (1 - p.dt / p.tau)

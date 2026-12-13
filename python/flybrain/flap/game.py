@@ -162,3 +162,26 @@ def expert(g: Game, margin: float = 25.0, lookahead_ms: float = 40.0) -> torch.T
     y_next = g.y + g.vy * f + 0.5 * r.gravity * f * f
     c = g.centres.gather(1, g.next_pipe()[:, None])[:, 0]
     return y_next > c + margin
+
+
+class Detours:
+    """The expert aiming off-centre, so the fly is also seen above and below the gap (for development and probes).
+
+    Each game aims at the gap's centre plus an offset; with probability `p` per decision the offset jumps to a new
+    value, uniform in +-`size` px. Crashes are part of it: callers restart finished games."""
+
+    def __init__(self, n: int, size: float = 50.0, p: float = 0.03, seed: int = 0, device="cpu"):
+        self.size, self.p = size, p
+        self.gen = torch.Generator(device=device).manual_seed(seed)
+        self.dev = device
+        self.offset = torch.zeros(n, device=device)
+
+    def __call__(self, g: Game) -> torch.Tensor:
+        jump = torch.rand(g.n, generator=self.gen, device=self.dev) < self.p
+        new = (torch.rand(g.n, generator=self.gen, device=self.dev) * 2 - 1) * self.size
+        self.offset = torch.where(jump, new, self.offset)
+        r = g.r
+        f = 40.0 / FRAME_MS
+        y_next = g.y + g.vy * f + 0.5 * r.gravity * f * f
+        c = g.centres.gather(1, g.next_pipe()[:, None])[:, 0]
+        return y_next > c + self.offset + 25.0

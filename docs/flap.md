@@ -115,3 +115,80 @@ step C does the same. Step A says three things for the next steps:
 
 Cost: the open-loop runs took about 25 s per wiring and input rate (18 brains, 1 s each). A 30-life closed-loop
 run took about 10 minutes per wiring, most of it the 15 s calibration flights at full brain time.
+
+## Step B: developing the brain and probing for the gap (2026-12-13)
+
+Step B asks one question before any training: how far into the brain does the gap's height get? It first gives
+every cell class a target firing rate (development, FlappyFly's homeostatic gains), then records the whole brain
+while the expert flies and fits linear probes for the gap's offset.
+
+### B1. Development ([develop.py](../python/flybrain/flap/develop.py))
+
+Each neuron gets one gain on its incoming synapses (new in [lif.py](../python/flybrain/lif.py); the wiring
+itself stays FlyWire's). While a detouring expert flies ([game.py](../python/flybrain/flap/game.py) `Detours`)
+and photoreceptors drive the brain at up to 60 Hz, each gain moves its neuron's rate towards its class's set
+point: 40 s fast, then 150 s slow, as FlappyFly does. Sensory neurons keep gain 1. About 75 minutes for
+FlyWire and 47 for shuffled wiring.
+
+Mean rate over the last 40 s, in Hz (set point in brackets):
+
+| Class | FlyWire | Shuffled | Silent (FlyWire) |
+| --- | --- | --- | --- |
+| Optic lobe (10) | 8.0 | 8.6 | 4% |
+| Optic lobe outputs, VPN (8) | 6.9 | 7.4 | 3% |
+| Centrifugal (8) | 6.5 | 6.8 | 4% |
+| Central brain (5) | 5.7 | 4.7 | 9% |
+| Descending (6) | 6.2 | 5.6 | 4% |
+| Motor (5) | 5.8 | 4.8 | 1% |
+| Endocrine (5) | 4.2 | 4.0 | 11% |
+| Ascending (5) | 2.0 | 2.4 | 58% |
+| Kenyon cells (1.5) | 7.1, swinging widely | 1.5 | 33% |
+| MBON (8) | 12.4, swinging | 7.5 | 2% |
+| DAN (3) | 4.8, swinging | 2.6 | 15% |
+
+- **The optic lobe wakes up.** 7,302 of FlyWire's 7,684 VPNs now fire, against 372 in the raw brain.
+- **Most classes reach their set points.** Two don't. The ascending neurons get little input in a brain without
+  a nerve cord; 77% of them hit the gain cap of 20. FlyWire's mushroom body runs in bursts: Kenyon cells, MBONs and
+  DANs swing together several times a second, which shuffled wiring doesn't do. It doesn't matter for step C,
+  which doesn't read the mushroom body, but step D would need it fixed first.
+
+### B2. Probes ([probe_record.py](../python/flybrain/flap/probe_record.py), [probe_fit.py](../python/flybrain/flap/probe_fit.py))
+
+The expert (with random detours, so the fly is sometimes well off the gap's centre) flies 8 games at once for 60
+s each, 29 lives, 12,000 decisions per brain. At each 40 ms decision we store every cell type's rate per side,
+and the pixels the eye sees. A ridge probe predicts the gap's offset from the fly; cross-validated by game, so
+every score is on lives the probe never saw. R² of 1 is perfect, 0 is no better than the mean.
+
+| Features | Raw FlyWire | Raw shuffled ×2 | Developed FlyWire | Developed shuffled | FlappyFly |
+| --- | --- | --- | --- | --- | --- |
+| Pixels | 0.94 | 0.94 | 0.94 | 0.94 | 0.90 (image) |
+| Eye input (photoreceptors to T4/T5) | 0.64 | 0.60 | 0.69 | 0.62 | 0.73 (lamina) |
+| Optic lobe | 0.68 | 0.35 | 0.68 | 0.41 | |
+| VPN | 0.16 | 0.41 | **0.60** | 0.40 | |
+| Central brain | 0.06 | 0.74 | 0.37 | 0.76 | |
+| Descending | 0.0 | 0.42 | 0.11 | 0.51 | about 0 |
+| DNg02 alone | 0.0 | 0.0 | 0.0 | 0.05 | |
+
+- **Development carries the gap's height out of the optic lobe.** In FlyWire, the VPN probe rises from 0.16 to
+  0.60, and the central brain from 0.06 to 0.37. Descending neurons stay weak (0.11), which matches FlappyFly's
+  "DNs about 0". DNg02 carries nothing.
+- **FlyWire beats shuffled wiring inside the visual system.** The optic lobe scores 0.68 against 0.41, and the
+  VPNs 0.60 against 0.40. This is the first place where FlyWire's wiring keeps more of the picture than random wiring.
+- **Shuffled wiring scores higher downstream (central 0.76, descending 0.51).** This isn't evidence that it
+  works better. Random wiring spreads every input everywhere, so a linear probe can read the input back from
+  anywhere, like a random projection. FlyWire routes the eyes' output to particular places, and the gap's height
+  isn't one of the things it sends on to the descending neurons. The test that matters is whether a readout can
+  *fly* with these features, in step C.
+- **Our eye matches FlappyFly's.** Pixels 0.94 against their 0.90; eye input 0.69 against their lamina 0.73.
+
+### What step B means for beating FlappyFly
+
+1. **Tier 1, the eye readout, has the same information FlappyFly had.** Step C can go straight to it.
+2. **Tier 2 is now realistic over VPNs.** In the developed brain the VPNs hold almost as much as the eye input
+   (0.60 against 0.69), and more than shuffled wiring does. A VPN readout is the best chance of a central-brain
+   result that FlyWire's wiring earns.
+3. **A descending-neuron readout looks weak** (0.11), and DNg02 alone can't fly (tier 3 is very unlikely).
+4. Step C uses the developed brains: `results/flap/develop/flywire_photoreceptors.pt` and
+   `shuffle0_photoreceptors.pt`.
+
+Cost: development 75 + 47 minutes; recordings about 25 minutes per brain; probes a few minutes.

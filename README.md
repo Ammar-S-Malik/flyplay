@@ -13,6 +13,9 @@ wiring does nearly as well. Linear probes over every neuron show why: informatio
 optic lobe but stops there. No neurons in the central brain or among the descending neurons carry it, at any
 input tried. The same training on raw pixels drives three laps. The project stopped at that point (2026-12-12).
 
+**Next: a flapping game.** The same frozen brain moves to a one-button game in the Flappy Bird genre, where the
+only thing that matters is whether the next gap is above or below the fly. See [the plan](docs/flap-plan.md).
+
 ## Contents
 
 - [The model](#the-model)
@@ -145,6 +148,7 @@ connectome model once its cell parameters are trained.
 | Path | What's there |
 |---|---|
 | [docs/plan.md](docs/plan.md) | The plan, adapted to SuperTuxKart ([FlyWirePlan.pdf](docs/FlyWirePlan.pdf) is the original) |
+| [docs/flap-plan.md](docs/flap-plan.md) | The next plan: the same brain in a one-button flapping game |
 | [docs/phase1.md](docs/phase1.md), [phase2.md](docs/phase2.md), [probes.md](docs/probes.md) | Full write-ups with every number, method and caveat |
 | [python/flybrain](python/flybrain) | The shared model: `connectome.py`, `lif.py`, `eyes.py`, `readout.py`, `stkenv.py` |
 | [python/flybrain/phase1](python/flybrain/phase1) | `reflex_open.py` and `analyze_open.py` (stripes), `reflex_drive.py` and `analyze_drive.py` (in the game) |

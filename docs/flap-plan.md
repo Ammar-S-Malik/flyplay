@@ -155,10 +155,8 @@ Also in game.py:
 - **Into the existing encoder.** [eyes.py](../python/flybrain/eyes.py) turns luminance into Poisson rates per
   input neuron (edge strength plus change). The ray-caster replaces its "left half / right half of a frame" step;
   the rate rule stays. Input sets: photoreceptors (closest to FlappyFly), lamina, or T4/T5.
-- **Up is up?** Which way the column lattice points isn't in FlyWire's tables (eyes.py assumes +v is up; left
-  untested in SuperTuxKart). For this game it decides everything. Step A1 settles it: a horizontal edge swept
-  vertically must give upward-moving responses in the T4/T5 subtypes tuned to upward motion. If the result is
-  ambiguous, both orientations are carried through step A.
+- **Up is up? Settled in step A1:** the dorsal rim area columns (R7/R8 onto DmDRA1/2) lie at +v in both eyes, so
+  +v is dorsal, as eyes.py assumes. Front/back (h) is still unknown and matters much less here ([results](flap.md)).
 - **A picture to check:** for each eye, the column luminances drawn on the hex lattice beside the game frame, to
   confirm a gap above the fly lands on the upper columns.
 

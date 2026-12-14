@@ -19,7 +19,10 @@ only thing that matters is whether the next gap is above or below the fly. The g
 [the plan](docs/flap-plan.md). Step A is done ([results](docs/flap.md)): the game and eye view are
 ready, and the untrained brain doesn't play (0.03 pillars per life by DNg02 alone). Step B is done too: developing
 the brain (a target firing rate per cell class) carries the gap's height out of the optic lobe, and FlyWire's optic lobe
-outputs keep more of it than shuffled wiring (probe R² 0.60 against 0.40). Next is step C, the trained readouts.
+outputs keep more of it than shuffled wiring (probe R² 0.60 against 0.40). Step C, the trained readouts, has its
+first win: a readout of the developed FlyWire brain's eye averages **52.2 pillars per life on the training layouts
+and 39.9 on unseen ones**, beating FlappyFly's 36.6 and 34.8 (one seed so far; it scores 0 blinded). Read from the
+optic lobe outputs instead, FlyWire learns faster than shuffled wiring but averages only 4 to 15.
 
 ## Contents
 

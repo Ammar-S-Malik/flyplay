@@ -193,7 +193,7 @@ every score is on lives the probe never saw. R² of 1 is perfect, 0 is no better
 
 Cost: development 75 + 47 minutes; recordings about 25 minutes per brain; probes a few minutes.
 
-## Step C: trained readouts (in progress, 2026-12-13)
+## Step C: trained readouts (in progress, 2026-12-13 to 14)
 
 [train.py](../python/flybrain/flap/train.py) trains one readout and evaluates it on FlappyFly's protocol;
 [scripts/flap_c.sh](../scripts/flap_c.sh) runs both for one configuration.
@@ -222,3 +222,49 @@ Cost: development 75 + 47 minutes; recordings about 25 minutes per brain; probes
 The learner can fly the game perfectly from what the eye sees: all 30 lives reach the 120 s cap on training
 layouts and on layouts it never saw. With its senses zeroed, it scores 0, so it flies by sight, not by rhythm.
 It doesn't transfer to the original setting's 100 px gaps (0.17 against FlappyFly's 0.5), which it never trained on.
+
+### C2. Tier 1: the eye readout beats FlappyFly
+
+The same learner reads the developed FlyWire brain's lamina (L1 to L5, 7,952 neurons, counted over each 40 ms
+decision), as FlappyFly's shipped readout does. Seed 0, 600 lives (523 on easy gaps, 77 on the training setting),
+then FlappyFly's evaluation: 30 fixed lives per condition, no exploration.
+
+| Readout | Training layouts (mean / median / best / at cap / at 0) | Unseen | Original | Blind |
+| --- | --- | --- | --- | --- |
+| FlappyFly, shipped (lamina) | 36.6 / 33 / | 34.8 / 27 | 0.5 | 0 |
+| **FlyWire eye, seed 0** | **52.2 / 65 / 79 / 13 / 1** | **39.9 / 33 / 79 / 9 / 3** | **1.0** | 0 |
+
+- It beats FlappyFly's averages on every condition. On training layouts the margin is clear: bootstrap 95% interval
+  41.4 to 62.4, and 0.2% of resamples fall at or below 36.6. On unseen layouts it is ahead but not yet certain:
+  29.0 to 50.9, with 18% of resamples at or below 34.8.
+- Blinded, it scores 0: it flies by what the brain's eye passes on, not by rhythm.
+- Lives are long or short, rarely middling: 13 of 30 training lives and 9 of 30 unseen lives reach the 120 s cap.
+- [film.py](../python/flybrain/flap/film.py) filmed it on four training layouts: 79, 78, 78 and 12 pillars.
+  The 79 is `results/flap/eye_flywire_s0.mp4` (not in git: 14 MB).
+- FlappyFly's seeds ranged from 6 to 37, so one seed is not enough. Seed 1 is training.
+
+### C3. Tier 2: optic lobe outputs, FlyWire against shuffled wiring
+
+The readout pools the developed brain's 7,684 visual projection neurons by type and side (641 groups). Same
+learner, same 600 lives.
+
+| Wiring, seed | Lives on the training setting | Training layouts (mean / median / at 0) | Unseen (mean / median / at cap) | Original | Blind |
+| --- | --- | --- | --- | --- | --- |
+| FlyWire, 0 | 58 | 8.6 / 4 / 9 | 4.2 / 0 / 0 | 0.27 | 0 |
+| FlyWire, 1 | 52 | 5.6 / 0.5 / 15 | 15.3 / 2 / 1 | 0.27 | 0 |
+| Shuffled, 0 | 0 (never left easy gaps) | 4.7 / 2.5 / 11 | 2.1 / 0 / 0 | 0.23 | 0 |
+
+- Both FlyWire seeds reached the training setting (last 20 lives averaging 20 on easy gaps) by life 548; the shuffled
+  brain never did in 600 lives.
+- FlyWire is ahead on 3 of 4 comparisons, but far below FlappyFly, and its lives are all or nothing: up to half
+  score 0 while others reach the cap.
+- Running: FlyWire seed 0 continues to 1,200 lives (its 600-life results are kept in `eval600/`), and shuffled
+  seed 1 is training.
+
+### Interruptions
+
+A Windows Update restart at 04:59 on 2026-12-13 stopped the first three runs. They resumed from their last
+checkpoints with `--resume` (eye from life 100, FlyWire optic lobe from 300, shuffled from 400), with exploration
+continuing where it stopped and fresh layouts. The first evaluation of the FlyWire optic lobe readout ran out of
+spare layouts while good lives played to the cap; it was fixed and rerun.
+

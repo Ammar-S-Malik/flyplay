@@ -20,13 +20,25 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import connectome  # noqa: E402
 from game import TRAINING, Game, expert  # noqa: E402
 from view import FlapEyes  # noqa: E402
+from art import Art  # noqa: E402
 
 SCALE = 2  # game pixels to video pixels
 EYE = 180  # px, each eye panel's size
 SKY_RGB, PILLAR_RGB, GROUND_RGB, FLY_RGB = (223, 232, 240), (51, 51, 51), (154, 154, 138), (204, 51, 51)
 
 
+_ART = {}
+
+
 def game_frame(g: Game, i: int = 0) -> np.ndarray:
+    """The styled scene (art.py); plain_frame is the flat original."""
+    key = id(g.r)
+    if key not in _ART:
+        _ART[key] = Art(g.r, SCALE)
+    return _ART[key].frame(g, i)
+
+
+def plain_frame(g: Game, i: int = 0) -> np.ndarray:
     r = g.r
     h, w = int(r.ground) + 40, int(r.width)
     img = np.empty((h, w, 3), np.uint8)

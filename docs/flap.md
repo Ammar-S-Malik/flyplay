@@ -253,13 +253,18 @@ learner, same 600 lives.
 | FlyWire, 0 | 58 | 8.6 / 4 / 9 | 4.2 / 0 / 0 | 0.27 | 0 |
 | FlyWire, 1 | 52 | 5.6 / 0.5 / 15 | 15.3 / 2 / 1 | 0.27 | 0 |
 | Shuffled, 0 | 0 (never left easy gaps) | 4.7 / 2.5 / 11 | 2.1 / 0 / 0 | 0.23 | 0 |
+| Shuffled, 1 | 0 (never left easy gaps) | 3.9 / 2 / 6 | 3.4 / 2.5 / 0 | 0.20 | 0 |
 
 - Both FlyWire seeds reached the training setting (last 20 lives averaging 20 on easy gaps) by life 548; the shuffled
   brain never did in 600 lives.
-- FlyWire is ahead on 3 of 4 comparisons, but far below FlappyFly, and its lives are all or nothing: up to half
-  score 0 while others reach the cap.
-- Running: FlyWire seed 0 continues to 1,200 lives (its 600-life results are kept in `eval600/`), and shuffled
-  seed 1 is training.
+- Pooling both seeds a side (60 lives each), FlyWire averages 7.1 against 4.3 on training layouts (permutation
+  test, one-sided p = 0.09) and **9.8 against 2.8 on unseen layouts (p = 0.001)**. FlyWire's real wiring carries
+  the game through the optic lobe better than shuffled wiring does.
+- It is still far below FlappyFly, and its lives are all or nothing: up to half score 0 while others reach the cap.
+- Running: FlyWire seed 0 continues to 1,200 lives (its 600-life results are kept in `eval600/`).
+
+Also running: the eye readout on the shuffled brain (does the tier 1 win need FlyWire's wiring, or only the lamina's
+nearness to the photoreceptors?) and eye readout seed 1.
 
 ### Interruptions
 

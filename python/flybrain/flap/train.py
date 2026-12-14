@@ -27,6 +27,7 @@ gaps (shift 30) until the last 20 lives average --promote pillars, then the trai
 from __future__ import annotations
 
 import argparse
+import itertools
 import csv
 import json
 import os
@@ -386,7 +387,8 @@ def main() -> None:
             g = Game(a.batch, rules, device=dev)
             senses.warm(g, a.warm)
             # 30 fixed lives: one per seed, in order; extra slots play spare seeds that aren't counted
-            seeds = list(range(seed0, seed0 + 30)) + list(range(seed0 + 10_000, seed0 + 10_100))
+            # spares never run out: while a good life plays to the cap, the other slots can go through many
+            seeds = itertools.chain(range(seed0, seed0 + 30), itertools.count(seed0 + 10_000))
             got = {}
 
             def log(life, score, dec, seed, el, got=got):

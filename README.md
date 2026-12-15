@@ -2,6 +2,13 @@
 
 Can the wiring diagram of a fruit fly's brain play a video game?
 
+![The frozen FlyWire brain flying the flapping game through a trained readout of its eye; its two eyes' views are on the right](docs/media/fly-flapping.gif)
+
+**Videos** ([demo release](https://github.com/Ammar-S-Malik/flyplay/releases/tag/flap-demo)):
+[the eye readout's perfect 79-pillar life](https://github.com/Ammar-S-Malik/flyplay/releases/download/flap-demo/eye-readout-flywire-79-pillars.mp4),
+[the optic lobe readout on an unseen layout, 62 pillars](https://github.com/Ammar-S-Malik/flyplay/releases/download/flap-demo/optic-lobe-readout-flywire-62-pillars.mp4),
+and [the scripted player](https://github.com/Ammar-S-Malik/flyplay/releases/download/flap-demo/scripted-player.mp4).
+
 This project simulates the whole FlyWire connectome (release 783: 139,255 neurons, 3.7 million connections) as a
 spiking network on a GPU, feeds it a game through the fly's own eyes, and trains only small pieces around the
 frozen brain. It ran in two parts:

@@ -1,38 +1,88 @@
 # flyplay
 
-Can the wiring diagram of a fruit fly's brain drive a kart?
+Can the wiring diagram of a fruit fly's brain play a video game?
 
-This project simulated the whole FlyWire connectome (release 783: 139,255 neurons, 3.7 million connections) as a
-spiking network on a GPU, fed it the view from SuperTuxKart through the fly's own eyes, and read steering out of
-its descending neurons. The brain stayed frozen; only small pieces around it were trained, following
-[the plan](docs/plan.md) ([original PDF](docs/FlyWirePlan.pdf)).
+This project simulates the whole FlyWire connectome (release 783: 139,255 neurons, 3.7 million connections) as a
+spiking network on a GPU, feeds it a game through the fly's own eyes, and trains only small pieces around the
+frozen brain. It ran in two parts:
 
-**Result: it doesn't drive, and the reason is now clear.** Untrained, it doesn't steer at all. With a readout
-trained by reinforcement learning, it manages about one lap in three minutes, and the same brain with shuffled
-wiring does nearly as well. Linear probes over every neuron show why: information about the road reaches the
-optic lobe but stops there. No neurons in the central brain or among the descending neurons carry it, at any
-input tried. The same training on raw pixels drives three laps. The project stopped at that point (2026-12-12).
+1. **SuperTuxKart (stopped 2026-12-12): it couldn't drive.** Information about the road reached the optic lobe
+   and stopped there; the same brain with shuffled wiring did nearly as well. Details from
+   [The model](#the-model) onwards.
+2. **A one-button flapping game (from 2026-12-12): it beat the target.** The goal was to beat
+   [FlappyFly](https://github.com/baltap/FlappyFly)'s average of 36.6 pipes per life (34.8 on unseen layouts) on
+   the same rules. A trained readout of the FlyWire brain's eye averages **52.2 pipes per life on the training
+   layouts and 39.9 on unseen ones**, and flies 0 when blinded. See [the flapping game](#the-flapping-game).
 
-**Next: a flapping game.** The same frozen brain moves to a one-button game in the Flappy Bird genre, where the
-only thing that matters is whether the next gap is above or below the fly. The goal is to beat
-[FlappyFly](https://github.com/baltap/FlappyFly)'s average of 36.6 pipes per life on the same rules. See
-[the plan](docs/flap-plan.md). Step A is done ([results](docs/flap.md)): the game and eye view are
-ready, and the untrained brain doesn't play (0.03 pillars per life by DNg02 alone). Step B is done too: developing
-the brain (a target firing rate per cell class) carries the gap's height out of the optic lobe, and FlyWire's optic lobe
-outputs keep more of it than shuffled wiring (probe R² 0.60 against 0.40). Step C, the trained readouts, has its
-first win: a readout of the developed FlyWire brain's eye averages **52.2 pillars per life on the training layouts
-and 39.9 on unseen ones**, beating FlappyFly's 36.6 and 34.8 (one seed so far; it scores 0 blinded). Read from the
-optic lobe outputs instead, FlyWire learns faster than shuffled wiring but averages only 4 to 15.
+**Status (2026-12-14):** the project ends once three last runs are evaluated: a second seed of the winning eye
+readout, the same eye readout on shuffled wiring, and FlyWire's optic lobe readout trained to 1,200 lives. Their
+results will be added here and in [docs/flap.md](docs/flap.md).
 
 ## Contents
 
+- [The flapping game](#the-flapping-game)
 - [The model](#the-model)
-- [What was tested](#what-was-tested)
-- [Conclusion](#conclusion)
+- [What was tested (SuperTuxKart)](#what-was-tested)
+- [Conclusion (SuperTuxKart)](#conclusion)
 - [What it would take to go further](#what-it-would-take-to-go-further)
 - [Repository layout](#repository-layout)
 - [Setup and reproducing](#setup-and-reproducing)
 - [Earlier work](#earlier-work)
+
+## The flapping game
+
+Plan: [docs/flap-plan.md](docs/flap-plan.md). Every number, method and caveat: [docs/flap.md](docs/flap.md).
+Code: [python/flybrain/flap](python/flybrain/flap).
+
+- **The game** ([game.py](python/flybrain/flap/game.py)) follows FlappyFly's rules exactly (gap 150, gap
+  centres within ±60 of the middle, a life capped at 120 s or 79 pipes), so scores compare directly. It runs on
+  the GPU beside the brain, with a decision every 40 ms. A scripted player reaches the cap on every life.
+- **The eyes** ([view.py](python/flybrain/flap/view.py)) ray-cast the game into each of FlyWire's ~790 eye
+  columns per eye, as FlappyFly does. The dorsal rim columns sit at the top of both eyes, which fixes which way is up.
+- **Videos** ([film.py](python/flybrain/flap/film.py), [art.py](python/flybrain/flap/art.py)) draw the game in an
+  original pixel-art style with a cartoon fruit fly, beside what each eye sees. The brain only ever sees the plain
+  geometry.
+
+### Step A: the untrained brain doesn't play
+
+DNg02, the wing-power neuron, doesn't respond differently to a gap above or below. Flying by DNg02 alone scores
+0.03 pipes per life, no better than random flapping or shuffled wiring (0.10). FlappyFly's biology-only fly also
+scored about 0.
+
+### Step B: developing the brain carries the gap's height out of the optic lobe
+
+Giving each neuron a gain so every cell class fires near a target rate ([develop.py](python/flybrain/flap/develop.py))
+wakes the optic lobe's outputs: 7,302 of 7,684 visual projection neurons fire, up from 372. Linear probes then
+read the gap's height (held-out R²):
+
+| Where | Raw FlyWire | Developed FlyWire | Developed shuffled |
+|---|---|---|---|
+| Eye input | 0.64 | 0.69 | 0.62 |
+| Optic lobe | 0.68 | 0.68 | 0.41 |
+| Optic lobe outputs | 0.16 | **0.60** | 0.40 |
+| Descending neurons | 0.00 | 0.11 | 0.51 |
+
+In the optic lobe and its outputs, FlyWire's wiring keeps more of the gap's height than shuffled wiring. Further
+in, shuffled wiring scores higher because random wiring smears every input everywhere.
+
+### Step C: trained readouts
+
+A linear Q-learner (SARSA(λ) with replay) reads a set of neurons from the developed brain, learns on easy gaps
+first, then on FlappyFly's settings. Each readout is evaluated on 30 lives per condition, as FlappyFly does.
+
+| Readout (pipes per life, mean) | Training layouts | Unseen layouts | Blind |
+|---|---|---|---|
+| **Eye (lamina), FlyWire, seed 0** | **52.2** (median 65; 13 of 30 at the cap) | **39.9** (median 33) | 0 |
+| Optic lobe outputs, FlyWire, seeds 0 and 1 | 8.6, 5.6 | 4.2, 15.3 | 0 |
+| Optic lobe outputs, shuffled, seeds 0 and 1 | 4.7, 3.9 | 2.1, 3.4 | 0 |
+| FlappyFly's best | 36.6 | 34.8 | 0 |
+
+- **The eye readout beats FlappyFly.** On training layouts its 95% range is 41 to 62, entirely above 36.6. On
+  unseen layouts it is ahead, but the range (29 to 51) still overlaps 34.8. It scores 0 blinded, so it flies by
+  sight, not by a flapping rhythm.
+- **At the optic lobe outputs, FlyWire beats shuffled wiring.** Pooled over 60 lives a side, 9.8 against 2.8 on
+  unseen layouts (p = 0.001). Both FlyWire seeds moved up to the full game; neither shuffled seed left the easy
+  gaps. It is still far short of FlappyFly at this depth.
 
 ## The model
 
@@ -61,6 +111,8 @@ All in [python/flybrain](python/flybrain).
   descending neurons fire about as much as FlyWire's (about 37 vs 53 Hz). At normal weights they stay silent.
 
 ## What was tested
+
+The SuperTuxKart part, 2026-12-11 to 12.
 
 ### Phase 1: does the untrained brain steer? No ([docs/phase1.md](docs/phase1.md))
 
@@ -157,17 +209,17 @@ connectome model once its cell parameters are trained.
 |---|---|
 | [docs/plan.md](docs/plan.md) | The plan, adapted to SuperTuxKart ([FlyWirePlan.pdf](docs/FlyWirePlan.pdf) is the original) |
 | [docs/flap-plan.md](docs/flap-plan.md) | The next plan: the same brain in a one-button flapping game |
-| [docs/flap.md](docs/flap.md) | The flapping game's results so far |
-| [python/flybrain/flap](python/flybrain/flap) | The flapping game, the eye ray-caster, the viewer, step A's tests and step B's development and probes |
+| [docs/flap.md](docs/flap.md) | The flapping game's results, step by step |
+| [python/flybrain/flap](python/flybrain/flap) | The flapping game: `game.py`, the eye ray-caster `view.py`, step A (`open_loop.py`, `dng02_fly.py`), step B (`develop.py`, `probe_record.py`, `probe_fit.py`), step C (`train.py`), and videos (`film.py`, `art.py`, `viewer.py`) |
 | [docs/phase1.md](docs/phase1.md), [phase2.md](docs/phase2.md), [probes.md](docs/probes.md) | Full write-ups with every number, method and caveat |
 | [python/flybrain](python/flybrain) | The shared model: `connectome.py`, `lif.py`, `eyes.py`, `readout.py`, `stkenv.py` |
 | [python/flybrain/phase1](python/flybrain/phase1) | `reflex_open.py` and `analyze_open.py` (stripes), `reflex_drive.py` and `analyze_drive.py` (in the game) |
 | [python/flybrain/phase2](python/flybrain/phase2) | `ppo.py`: PPO training and greedy evaluation, for the brain or the pixel baseline |
 | [python/flybrain/probes](python/flybrain/probes) | `probe_record.py` (record the brain under the expert), `probe_fit.py` (pooled probes), `probe_single.py` (single-neuron probes) |
-| [scripts](scripts) | `phase1-drive.sh`, `phase2.sh`, `probe-sweep.sh` (run the experiments), `gentle.sh` (keeps them at low priority) |
+| [scripts](scripts) | `flap_c.sh` (train and evaluate one flapping readout), `phase1-drive.sh`, `phase2.sh`, `probe-sweep.sh` (run the experiments), `gentle.sh` (keeps them at low priority) |
 | [legacy/stk-flyvis](legacy/stk-flyvis) | The v1 SuperTuxKart fly and the game bridge reused here (see below) |
 
-Results go to the gitignored `results/` folder: `results/phase1`, `results/phase2` (training logs, readouts,
+Results go to the gitignored `results/` folder: `results/flap` (the flapping game), `results/phase1`, `results/phase2` (training logs, readouts,
 evaluation races) and `results/probe` (recordings and probe scores).
 
 ## Setup and reproducing
@@ -202,7 +254,25 @@ scripts/probe-sweep.sh
 scripts/probe-sweep.sh --wiring shuffle0 --gain 2
 ```
 
-Rough costs on an RTX 5060: phase 2 is about 35 s per training update at full speed (about 3 hours per readout);
+The flapping game:
+
+```bash
+# Develop each wiring (about 45 minutes each), then probe it
+$PY python/flybrain/flap/develop.py --wiring flywire --out results/flap/develop
+$PY python/flybrain/flap/probe_record.py --wiring flywire --gains results/flap/develop/flywire_photoreceptors.pt --out results/flap/probe/flywire_dev
+
+# Train a readout for 600 lives and evaluate it (30 lives per condition); add --resume to carry on after a stop
+scripts/flap_c.sh eye_flywire_s0 --readout eye --wiring flywire --gains results/flap/develop/flywire_photoreceptors.pt --seed 0
+
+# Film a trained readout (keeps the longest of four lives)
+$PY python/flybrain/flap/film.py --readout-pt results/flap/train/eye_flywire_s0/readout.pt --out results/flap/eye_flywire_s0.mp4
+```
+
+A flapping readout takes about 10 to 15 hours to train and several more to evaluate, because good lives run the
+full 120 s and the brain runs at about 1 s of computing per 40 ms of game for 16 games at once. Keep to 3 GPU jobs
+at a time.
+
+Rough costs on an RTX 5060 for SuperTuxKart: phase 2 is about 35 s per training update at full speed (about 3 hours per readout);
 one probe recording of 4 races takes about 5 minutes.
 
 ## Earlier work

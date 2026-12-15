@@ -193,7 +193,7 @@ every score is on lives the probe never saw. R² of 1 is perfect, 0 is no better
 
 Cost: development 75 + 47 minutes; recordings about 25 minutes per brain; probes a few minutes.
 
-## Step C: trained readouts (in progress, 2026-12-13 to 14)
+## Step C: trained readouts (2026-12-13 to 15)
 
 [train.py](../python/flybrain/flap/train.py) trains one readout and evaluates it on FlappyFly's protocol;
 [scripts/flap_c.sh](../scripts/flap_c.sh) runs both for one configuration.
@@ -226,22 +226,34 @@ It doesn't transfer to the original setting's 100 px gaps (0.17 against FlappyFl
 ### C2. Tier 1: the eye readout beats FlappyFly
 
 The same learner reads the developed FlyWire brain's lamina (L1 to L5, 7,952 neurons, counted over each 40 ms
-decision), as FlappyFly's shipped readout does. Seed 0, 600 lives (523 on easy gaps, 77 on the training setting),
-then FlappyFly's evaluation: 30 fixed lives per condition, no exploration.
+decision), as FlappyFly's shipped readout does. 600 lives per seed (seed 0 moved to the training setting at life
+523, seed 1 at 532), then FlappyFly's evaluation: 30 fixed lives per condition, no exploration.
 
 | Readout | Training layouts (mean / median / best / at cap / at 0) | Unseen | Original | Blind |
 | --- | --- | --- | --- | --- |
 | FlappyFly, shipped (lamina) | 36.6 / 33 / | 34.8 / 27 | 0.5 | 0 |
 | **FlyWire eye, seed 0** | **52.2 / 65 / 79 / 13 / 1** | **39.9 / 33 / 79 / 9 / 3** | **1.0** | 0 |
+| **FlyWire eye, seed 1** | **40.0 / 38 / 79 / 14 / 12** | **70.8 / 79 / 79 / 25 / 0** | **2.0** | 0 |
+| **FlyWire eye, both seeds** | **46.1** | **55.3** | **1.5** | 0 |
+| Shuffled eye, seed 0 (control) | 72.3 / 79 / 79 / 26 / 0 | 69.8 / 79 / 79 / 23 / 0 | 1.8 | 0 |
 
-- It beats FlappyFly's averages on every condition. On training layouts the margin is clear: bootstrap 95% interval
-  41.4 to 62.4, and 0.2% of resamples fall at or below 36.6. On unseen layouts it is ahead but not yet certain:
-  29.0 to 50.9, with 18% of resamples at or below 34.8.
+- Both seeds beat FlappyFly's averages on every condition. Pooled over 60 lives, the bootstrap 95% interval is
+  37.2 to 54.7 on training layouts (1.7% of resamples at or below 36.6) and 47.6 to 62.8 on unseen layouts (none
+  at or below 34.8). Seed by seed: seed 0 is clearly ahead on training layouts (41.4 to 62.4) and seed 1 on unseen
+  ones (62.8 to 77.1); the other interval of each overlaps FlappyFly's average.
 - Blinded, it scores 0: it flies by what the brain's eye passes on, not by rhythm.
 - Lives are long or short, rarely middling: 13 of 30 training lives and 9 of 30 unseen lives reach the 120 s cap.
 - [film.py](../python/flybrain/flap/film.py) filmed it on four training layouts: 79, 78, 78 and 12 pillars.
   The 79 is `results/flap/eye_flywire_s0.mp4` (not in git: 14 MB).
-- FlappyFly's seeds ranged from 6 to 37, so one seed is not enough. Seed 1 is training.
+- A restyled film of the same readout (original pixel-art look, [art.py](../python/flybrain/flap/art.py)) flew 79,
+  79, 58 and 44: `results/flap/eye_flywire_s0_styled.mp4`.
+- **The win does not need FlyWire's wiring.** The same readout on the shuffled brain's lamina flies better, not
+  worse: 72.3 and 69.8, against FlyWire's pooled 46.1 (permutation test, two-sided p < 0.001) and 55.3 (p = 0.03).
+  It also moved to the training setting sooner (life 425). This is one shuffled seed, but the gap is large. The
+  lamina is one synapse from the photoreceptors, so a shuffled lamina still receives the eye's input, mixed at
+  random; a linear learner on top of random mixtures of the eye works as well as on the real lamina, or better
+  here. Step B's probes already pointed this way (eye input R² 0.69 FlyWire against 0.62 shuffled). So tier 1 is
+  a result about the readout and learner, not about the connectome.
 
 ### C3. Tier 2: optic lobe outputs, FlyWire against shuffled wiring
 
@@ -254,6 +266,7 @@ learner, same 600 lives.
 | FlyWire, 1 | 52 | 5.6 / 0.5 / 15 | 15.3 / 2 / 1 | 0.27 | 0 |
 | Shuffled, 0 | 0 (never left easy gaps) | 4.7 / 2.5 / 11 | 2.1 / 0 / 0 | 0.23 | 0 |
 | Shuffled, 1 | 0 (never left easy gaps) | 3.9 / 2 / 6 | 3.4 / 2.5 / 0 | 0.20 | 0 |
+| FlyWire, 0, trained to 1,200 lives | 658 | 20.1 / 5 / 13 | 4.6 / 0 / 0 | 0.27 | 0 |
 
 - Both FlyWire seeds reached the training setting (last 20 lives averaging 20 on easy gaps) by life 548; the shuffled
   brain never did in 600 lives.
@@ -261,10 +274,9 @@ learner, same 600 lives.
   test, one-sided p = 0.09) and **9.8 against 2.8 on unseen layouts (p = 0.001)**. FlyWire's real wiring carries
   the game through the optic lobe better than shuffled wiring does.
 - It is still far below FlappyFly, and its lives are all or nothing: up to half score 0 while others reach the cap.
-- Running: FlyWire seed 0 continues to 1,200 lives (its 600-life results are kept in `eval600/`).
-
-Also running: the eye readout on the shuffled brain (does the tier 1 win need FlyWire's wiring, or only the lamina's
-nearness to the photoreceptors?) and eye readout seed 1.
+- Training FlyWire seed 0 on to 1,200 lives more than doubled its score on the training layouts (8.6 to 20.1, one
+  life at the cap) but not on unseen ones (4.2 to 4.6, 23 of 30 at 0). The extra lives mostly taught it those 30
+  layouts. The FlyWire against shuffled comparison above uses the 600-life results, so both sides had equal training.
 
 ### Interruptions
 
@@ -272,4 +284,24 @@ A Windows Update restart at 04:59 on 2026-12-13 stopped the first three runs. Th
 checkpoints with `--resume` (eye from life 100, FlyWire optic lobe from 300, shuffled from 400), with exploration
 continuing where it stopped and fresh layouts. The first evaluation of the FlyWire optic lobe readout ran out of
 spare layouts while good lives played to the cap; it was fixed and rerun.
+
+## Conclusion (2026-12-15)
+
+The project ends here.
+
+1. **The goal is met.** A trained readout of the FlyWire brain's eye beats FlappyFly's averages on two seeds:
+   46.1 against 36.6 pipes per life on training layouts and 55.3 against 34.8 on unseen ones, and it scores 0
+   blinded.
+2. **That win is not the connectome's doing.** The same readout on shuffled wiring flies at least as well (72.3
+   and 69.8). Near the eye, any wiring that passes the photoreceptors' input on is enough for a trained readout.
+3. **Deeper in, FlyWire's wiring does matter, but not enough to play well.** At the optic lobe's outputs, after
+   development, FlyWire keeps more of the gap's height than shuffled wiring (probe R² 0.60 against 0.40) and its
+   readouts fly better (9.8 against 2.8 on unseen layouts, p = 0.001; only FlyWire ever left the easy gaps). This
+   is the project's one result where the real wiring beats the control in play. It reaches only about a quarter
+   of FlappyFly's score, and the extra training mostly memorised layouts.
+4. **The untrained brain does not play** (0.03 pipes per life by DNg02 alone), as FlappyFly also found.
+
+What would test the connectome more sharply, if anyone takes this further: readouts further from the eye (the
+descending neurons, FlyWire against shuffled), more shuffled seeds at the optic lobe outputs, and training the
+neurons' parameters rather than only a readout, as flyvis does.
 

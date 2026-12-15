@@ -9,14 +9,17 @@ frozen brain. It ran in two parts:
 1. **SuperTuxKart (stopped 2026-12-12): it couldn't drive.** Information about the road reached the optic lobe
    and stopped there; the same brain with shuffled wiring did nearly as well. Details from
    [The model](#the-model) onwards.
-2. **A one-button flapping game (from 2026-12-12): it beat the target.** The goal was to beat
+2. **A one-button flapping game (2026-12-12 to 15): it beat the target.** The goal was to beat
    [FlappyFly](https://github.com/baltap/FlappyFly)'s average of 36.6 pipes per life (34.8 on unseen layouts) on
-   the same rules. A trained readout of the FlyWire brain's eye averages **52.2 pipes per life on the training
-   layouts and 39.9 on unseen ones**, and flies 0 when blinded. See [the flapping game](#the-flapping-game).
+   the same rules. Over two seeds, a trained readout of the FlyWire brain's eye averages **46.1 pipes per life on
+   the training layouts and 55.3 on unseen ones**, and flies 0 when blinded. See [the flapping game](#the-flapping-game).
 
-**Status (2026-12-14):** the project ends once three last runs are evaluated: a second seed of the winning eye
-readout, the same eye readout on shuffled wiring, and FlyWire's optic lobe readout trained to 1,200 lives. Their
-results will be added here and in [docs/flap.md](docs/flap.md).
+**The catch:** the same eye readout on shuffled wiring flies at least as well (72.3 and 69.8), so the win comes
+from the readout, not the connectome. FlyWire's wiring does beat shuffled wiring one level deeper, at the optic
+lobe's outputs (9.8 against 2.8 pipes on unseen layouts, p = 0.001), but there it reaches only about a quarter of
+FlappyFly's score.
+
+**Status:** finished (2026-12-15). Conclusions: [docs/flap.md](docs/flap.md#conclusion-2026-12-15).
 
 ## Contents
 
@@ -72,17 +75,21 @@ first, then on FlappyFly's settings. Each readout is evaluated on 30 lives per c
 
 | Readout (pipes per life, mean) | Training layouts | Unseen layouts | Blind |
 |---|---|---|---|
-| **Eye (lamina), FlyWire, seed 0** | **52.2** (median 65; 13 of 30 at the cap) | **39.9** (median 33) | 0 |
+| **Eye (lamina), FlyWire, seeds 0 and 1** | **52.2, 40.0** (both: **46.1**) | **39.9, 70.8** (both: **55.3**) | 0 |
+| Eye (lamina), shuffled, seed 0 | 72.3 | 69.8 | 0 |
 | Optic lobe outputs, FlyWire, seeds 0 and 1 | 8.6, 5.6 | 4.2, 15.3 | 0 |
+| Optic lobe outputs, FlyWire, seed 0 at 1,200 lives | 20.1 | 4.6 | 0 |
 | Optic lobe outputs, shuffled, seeds 0 and 1 | 4.7, 3.9 | 2.1, 3.4 | 0 |
 | FlappyFly's best | 36.6 | 34.8 | 0 |
 
-- **The eye readout beats FlappyFly.** On training layouts its 95% range is 41 to 62, entirely above 36.6. On
-  unseen layouts it is ahead, but the range (29 to 51) still overlaps 34.8. It scores 0 blinded, so it flies by
-  sight, not by a flapping rhythm.
+- **The eye readout beats FlappyFly on two seeds.** Pooled over 60 lives, its 95% range is 37 to 55 on training
+  layouts and 48 to 63 on unseen ones. It scores 0 blinded, so it flies by sight, not by a flapping rhythm.
+- **But not because of FlyWire's wiring.** On shuffled wiring the same readout flies better (72.3 and 69.8). The
+  lamina is one synapse from the photoreceptors, so even shuffled, it passes on random mixtures of the eye's
+  input, and a trained linear readout works on those as well.
 - **At the optic lobe outputs, FlyWire beats shuffled wiring.** Pooled over 60 lives a side, 9.8 against 2.8 on
   unseen layouts (p = 0.001). Both FlyWire seeds moved up to the full game; neither shuffled seed left the easy
-  gaps. It is still far short of FlappyFly at this depth.
+  gaps. It is still far short of FlappyFly at this depth, and training to 1,200 lives mostly memorised layouts.
 
 ## The model
 
